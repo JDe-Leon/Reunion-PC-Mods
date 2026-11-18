@@ -24,6 +24,12 @@ $Mods = @(
     @{ name = 'ffec-home-music.js'; js = (B64 '__JS_HOMEMUSIC__') }
 )
 $ModNames = @($Mods | ForEach-Object { $_.name })
+# 2.1: small text edits of Reunion's own mod files in the game folder (each undone by Remove). find must be in Reunion's
+# file exactly once; the replacement carries a /*nyx:tag*/ marker so it is recognised as ours.
+$Edits = @(
+    # ATB spacing: Reunion caps the add-on gauge at 3 extra bars (10 total); sub-weapons now give up to 14
+    @{ file = 'ffec-atb-spacing.js'; tag = 'atb14'; find = 'var CAP = 3, realMax = {}'; repl = 'var CAP = Infinity /*nyx:atb14*/, realMax = {}' }
+)
 $JsItems = B64 '__JS_ITEMS__'
 $JsGroups = B64 '__JS_GROUPS__'
 $script:quiet = $false
@@ -138,7 +144,17 @@ function Patch-Game([string]$g) {
         elseif (-not $okGroups) { $warn += "Reunion's Mods menu has no button groups any more - the rows are added but may not show" }
         if ($s -ne $orig) { Write-TextSafe $tp $s; $done += 'Mods menu rows' }
     } else { $warn += 'no ffec-mods-tab.js (Reunion''s Mods menu) - switches only in ffec-features.json' }
-    # 4. Reunion's own draw intro switches off
+    # 4. edits of Reunion's own mod files
+    foreach ($e in $Edits) {
+        $ep = Join-Path $gm $e.file
+        if (-not (Test-Path -LiteralPath $ep)) { continue }
+        $t = Read-Text $ep
+        if ($t.Contains($e.repl)) { continue }
+        $i = $t.IndexOf($e.find)
+        if ($i -lt 0 -or $t.IndexOf($e.find, $i + 1) -ge 0) { $warn += "$($e.file) changed shape - the $($e.tag) fix is not applied"; continue }
+        Write-TextSafe $ep $t.Replace($e.find, $e.repl); $done += "$($e.tag) fix"
+    }
+    # 5. Reunion's own draw intro switches off
     $fp = Join-Path $g 'ffec-features.json'
     if (Test-Path -LiteralPath $fp) {
         $f = Read-Text $fp
@@ -157,6 +173,10 @@ function Unpatch-Game([string]$g) {
     if (Test-Path -LiteralPath $lt) {
         $lines = @((Read-Text $lt) -split "`r?`n" | Where-Object { $_.Trim() })
         if (@($lines | Where-Object { $ModNames -contains $_ }).Count) { Write-TextSafe $lt ((@($lines | Where-Object { $ModNames -notcontains $_ }) -join "`r`n") + "`r`n"); $done += 'unlisted' }
+    }
+    foreach ($e in $Edits) {
+        $ep = Join-Path $gm $e.file
+        if ((Test-Path -LiteralPath $ep) -and (Read-Text $ep).Contains($e.repl)) { Write-TextSafe $ep (Read-Text $ep).Replace($e.repl, $e.find); $done += "$($e.tag) fix taken out" }
     }
     $tp = Join-Path $gm 'ffec-mods-tab.js'
     if (Test-Path -LiteralPath $tp) { $o = Read-Text $tp; $s = Remove-Blocks $o; if ($s -ne $o) { Write-TextSafe $tp $s; $done += 'Mods menu back to Reunion''s' } }
@@ -180,7 +200,7 @@ function Patch-All {
 # ---- background mode: re-applies the patch whenever Reunion rewrites the game's mod files
 function Get-Signature([string]$g) {
     $parts = @()
-    foreach ($n in (@('ffec-mods\ffec-mods.txt', 'ffec-mods\ffec-mods-tab.js', 'ffec-features.json', 'ffec-mods\ffec-core.js') + @($ModNames | ForEach-Object { "ffec-mods\$_" }))) {
+    foreach ($n in (@('ffec-mods\ffec-mods.txt', 'ffec-mods\ffec-mods-tab.js', 'ffec-features.json', 'ffec-mods\ffec-core.js') + @($Edits | ForEach-Object { "ffec-mods\$($_.file)" }) + @($ModNames | ForEach-Object { "ffec-mods\$_" }))) {
         $p = Join-Path $g $n
         try { $i = [IO.FileInfo]$p; if ($i.Exists) { $parts += "$($i.LastWriteTimeUtc.Ticks):$($i.Length)" } else { $parts += '-' } } catch { $parts += '?' }
     }
@@ -281,6 +301,7 @@ Write-Host '  Nyx''s mods in FF7EC Reunion (PC), with their switches in Reunion'
 Write-Host '   - Draw Intro Plus (Draws): matching or random outfit + sword, the swordsman (Cloud, Zack, young'
 Write-Host '     Sephiroth, Sephiroth, Angeal, Glenn, Matt) and the giant variants, in place of Reunion''s draw intro rows'
 Write-Host '   - Party Copy / Paste with Reunion team codes, and the Home music box (Menus)'
+Write-Host '   - Fixes to Reunion''s own mods: the ATB gauge shows all bars (up to 14; Reunion stops at 10)'
 Write-Host ''
 Show-Status
 Write-Host ''
