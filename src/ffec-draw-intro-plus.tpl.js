@@ -13,6 +13,7 @@
 //    (phy_hair*) are kept softly within drawhairdeg (default 20) degrees of the outfit's rest shape.
 //  * Coat fix (always on), every swapped-in model: springs at full rate, collider radii x drawcoatpad
 //    (default 1.2) so coats clip through legs less.
+//  * Hair springs rest at the outfit's own angles, not the Cloud pose they start in (2.2; Zack 20016's bangs).
 //  * Testing: "drawforce": "<character>:<outfit>" in ffec-features.json picks that combination every time.
 //  * The giant: Iron Giant, Astral Iron Giant or Unyielding Giant at random (no switch).
 // The "wear the costume?" check in GachaCutsceneMainBase.Setup (call ; cmp eax,1 ; jne) is found by scanning Setup's
@@ -119,7 +120,7 @@
         // the extra swing is kept (a soft limit, no hard stop). On a jump of the hips of more than 0.5 units in one frame the
         // springs are reset when the spring classes have a reset method. Always on. Not for
         // Cloud. Logged: the spring classes once, then per intro how many bones and how far they swung.
-        var hair = [], hairGen = -1, hairFrames = 0, hairLogs = 0, hairMax = 0, hairHits = 0, hairHip = null, hairLastHip = null, hairResets = [], hairJumps = 0;
+        var hair = [], hairGen = -1, hairFrames = 0, hairLogs = 0, hairMax = 0, hairHits = 0, hairHip = null, hairLastHip = null, hairResets = [], hairJumps = 0, hairAnim = [];
         var TRK = core.class("UnityEngine.Transform");
         var qGetM = TRK.tryMethod("get_localRotation_Injected", 1), qSetM = TRK.tryMethod("set_localRotation_Injected", 1);
         var qGet = qGetM ? new NativeFunction(qGetM.virtualAddress, "void", ["pointer", "pointer", "pointer"]) : null;
@@ -133,6 +134,7 @@
           if (qSet) { qBuf.writeFloat(q[0]); qBuf.add(4).writeFloat(q[1]); qBuf.add(8).writeFloat(q[2]); qBuf.add(12).writeFloat(q[3]); qSet(t.handle, qBuf, NULL); return; }
           var v = t.method("get_localRotation").invoke(); v.field("x").value = q[0]; v.field("y").value = q[1]; v.field("z").value = q[2]; v.field("w").value = q[3]; t.method("set_localRotation").invoke(v);
         };
+        var qAng = function (x, y) { var d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2] + x[3] * y[3]; return 2 * Math.acos(Math.min(1, Math.abs(d))); };
         var qMul = function (a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; };
         var hairCfg = function () { var j = {}; try { j = JSON.parse(File.readAllText(FF).replace(/^﻿/, "")); } catch (e) {} var d = Number(j.drawhairdeg); return { on: true, deg: d > 1 && d < 90 ? d : 20 }; };
         // the spring classes, looked up by name in every assembly (once)
@@ -230,7 +232,7 @@
           if (coatLogs++ < 8) wlog("coat: " + springs.length + " springs (" + none + " without colliders), " + cols.length + " colliders" + (structs ? ", " + structs + " struct entries left alone" : "") + "; radius x" + pad + " on " + scaled + " field(s)" + (eg.length ? " e.g. " + eg.join(", ") : "") + (q.length ? "; managers: " + q.join(", ") : "; managers already full rate"));
         };
         var setupHair = function (model, origT) {
-          hair = []; hairGen = gen; hairFrames = 0; hairMax = 0; hairHits = 0; hairJumps = 0; hairResets = []; hairLastHip = null; hairTick.cfg = null;
+          hair = []; hairGen = gen; hairFrames = 0; hairMax = 0; hairHits = 0; hairJumps = 0; hairResets = []; hairLastHip = null; hairTick.cfg = null; hairAnim = [];
           var hc = hairCfg(); if (!hc.on) return;
           // 1.3 (tester: young Sephiroth 49010 had a necklace up in his hair): only hair bones (phy_hair*) get the limit -
           // accessories and coats hang under gravity far from their rest pose, and the limit held them up
@@ -239,6 +241,16 @@
           // keys his hair) - logged per outfit, to tell that apart from plain spring swing
           try {
             var cn = namesDeep(origT, {}), shared = hair.filter(function (h) { return cn[h.nm]; }).map(function (h) { return h.nm; });
+            // 2.2 (tester: Zack 20016's bangs swept to the side): each Spring keeps the rotation its bone had when it
+            // started (_defaultLocalRotation) as the rest it springs back to. In the intro it starts after Cloud's
+            // animation has put Cloud's angles on the bones of his names, so the bangs (phy_hair01_*, 140 deg apart
+            // on Zack 20016) rest at Cloud's angle, pointing aside. Each hair bone's Spring is noted here; for the first
+            // frame its rest is put back to the outfit's own (read here, before the animation has run) when it differs.
+            var SPK = springKinds().filter(function (k) { return k.name === "Spring"; })[0], dlr = SPK && SPK.tryField("_defaultLocalRotation");
+            if (dlr && !dlr.isStatic) {
+              var byNm = {}; hair.forEach(function (h) { byNm[h.nm] = h; });
+              compsOf(model, SPK.type.object).forEach(function (c) { try { var h = byNm[nameOf(c.method("get_transform").invoke())]; if (h) h.spr = c.handle.add(dlr.offset); } catch (e) {} });
+            } else if (hairLogs < 8) wlog("hair: no Spring._defaultLocalRotation - rest fix skipped");
             if (hairLogs < 8) wlog("hair: outfit " + outfit + " - " + shared.length + " of " + hair.length + " phy_ bones share a name with Cloud's" + (shared.length ? " (" + shared.slice(0, 10).join(", ") + (shared.length > 10 ? ", ..." : "") + ")" : ""));
           } catch (e) {}
           hairHip = findDeep(model, function (n) { return /^(c_)?hip$/i.test(n) || /^hips?$/i.test(n) || /^pelvis$/i.test(n); });
@@ -258,6 +270,22 @@
           if (!hairTick.cfg || hairFrames % 60 === 0) hairTick.cfg = hairCfg();
           if (!hairTick.cfg.on) return;
           var L = hairTick.cfg.deg * Math.PI / 180;
+          {
+            for (var a = 0; a < hair.length; a++) {
+              var ha = hair[a]; if (!ha.spr) continue;
+              var p0 = ha.spr, dq = [p0.readFloat(), p0.add(4).readFloat(), p0.add(8).readFloat(), p0.add(12).readFloat()];
+              if (qAng(dq, ha.rest) < 0.5 * Math.PI / 180) continue;
+              if (!ha.fixed) ha.fixed = hairAnim.push(ha.nm + " " + (qAng(dq, ha.rest) * 180 / Math.PI).toFixed(0));
+              p0.writeFloat(ha.rest[0]); p0.add(4).writeFloat(ha.rest[1]); p0.add(8).writeFloat(ha.rest[2]); p0.add(12).writeFloat(ha.rest[3]);
+            }
+            if ((hairFrames === 30 || hairFrames === 300) && hairLogs++ < 8) wlog("hair: " + hair.filter(function (h) { return h.spr; }).length + " hair springs; rest put back to the outfit's own on " + hairAnim.length + (hairAnim.length ? " (" + hairAnim.slice(0, 12).join(" deg, ") + " deg)" : ""));
+          }
+          // a hair bone held far from its own rest (seen once on Zack 20016: bangs 140 deg off, the same every frame) is named,
+          // with whether it has a Spring - should the rest fix above ever not be enough
+          if (hairFrames === 90 && hairLogs < 8) try {
+            var stuck = hair.filter(function (h) { return qAng(readQ(h.t), h.rest) > 60 * Math.PI / 180; }).map(function (h) { return h.nm + " " + (qAng(readQ(h.t), h.rest) * 180 / Math.PI).toFixed(0) + " deg" + (h.spr ? "" : " (no Spring)"); });
+            if (stuck.length) wlog("hair: 1.5 s in, far from their own rest: " + stuck.slice(0, 8).join(", "));
+          } catch (e) {}
           // camera cut: the hips jump -> reset the springs
           if (hairHip && hairResets.length) try {
             var p = v3(hairHip.method("get_position").invoke());
