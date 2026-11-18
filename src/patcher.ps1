@@ -21,14 +21,21 @@ function B64([string]$s) { return [Text.Encoding]::UTF8.GetString([Convert]::Fro
 $Mods = @(
     @{ name = 'ffec-draw-intro-plus.js'; js = (B64 '__JS_MOD__') },
     @{ name = 'ffec-party-share.js'; js = (B64 '__JS_PARTYSHARE__') },
-    @{ name = 'ffec-home-music.js'; js = (B64 '__JS_HOMEMUSIC__') }
+    @{ name = 'ffec-home-music.js'; js = (B64 '__JS_HOMEMUSIC__') },
+    @{ name = 'ffec-coop-host-fix.js'; js = (B64 '__JS_COOPHOST__') }
 )
 $ModNames = @($Mods | ForEach-Object { $_.name })
 # 2.1: small text edits of Reunion's own mod files in the game folder (each undone by Remove). find must be in Reunion's
 # file exactly once; the replacement carries a /*nyx:tag*/ marker so it is recognised as ours.
 $Edits = @(
     # ATB spacing: Reunion caps the add-on gauge at 3 extra bars (10 total); sub-weapons now give up to 14
-    @{ file = 'ffec-atb-spacing.js'; tag = 'atb14'; find = 'var CAP = 3, realMax = {}'; repl = 'var CAP = Infinity /*nyx:atb14*/, realMax = {}' }
+    @{ file = 'ffec-atb-spacing.js'; tag = 'atb14'; find = 'var CAP = 3, realMax = {}'; repl = 'var CAP = Infinity /*nyx:atb14*/, realMax = {}' },
+    # co-op host (ffec-coop-host-fix.js): the PC's hosted fight stays multi ("coophostsolo": true = Reunion's solo setup),
+    # the fix file sees the role / room / fight, the results use its BattleInput builder, SpecialGaugeSync isn't relayed
+    @{ file = 'ffec-co-op.js'; tag = 'coophost'; find = 'const BOSS_SOLO = true;'; repl = 'const BOSS_SOLO = (() => { try { return JSON.parse(File.readAllText(GAMEDIR + "\\ffec-features.json").replace(/^\uFEFF/, "")).coophostsolo === true; } catch { return false; } })(); /*nyx:coophost*/' },
+    @{ file = 'ffec-co-op.js'; tag = 'coophost-state'; find = 'function alone() { const ms = roomMembers(); return !ms || ms.length <= 1; }'; repl = 'function alone() { const ms = roomMembers(); return !ms || ms.length <= 1; } globalThis.__nyxCoop = { hostFight: () => BOSS_LOCAL && !BOSS_SOLO && iAmBoss && !serverRun && inBossFight, members: roomMembers, proxy: () => lastProxy, bs: () => bsInst }; /*nyx:coophost-state*/' },
+    @{ file = 'ffec-co-op.js'; tag = 'coophost-results'; find = 'const json = (score) => String(toBI.invoke(score, 0));'; repl = 'const json = (score) => globalThis.__nyxBattleInput ? globalThis.__nyxBattleInput(score) : String(toBI.invoke(score, 0)); /*nyx:coophost-results*/' },
+    @{ file = 'ffec-co-op.js'; tag = 'coophost-75'; find = 'const param = e.method("CreateSerializedParameter").invoke();'; repl = 'if (type === 75 && globalThis.__nyxCoop && globalThis.__nyxCoop.hostFight()) return; /*nyx:coophost-75*/ const param = e.method("CreateSerializedParameter").invoke();' }
 )
 $JsItems = B64 '__JS_ITEMS__'
 $JsGroups = B64 '__JS_GROUPS__'
@@ -301,7 +308,7 @@ Write-Host '  Nyx''s mods in FF7EC Reunion (PC), with their switches in Reunion'
 Write-Host '   - Draw Intro Plus (Draws): matching or random outfit + sword, the swordsman (Cloud, Zack, young'
 Write-Host '     Sephiroth, Sephiroth, Angeal, Glenn, Matt) and the giant variants, in place of Reunion''s draw intro rows'
 Write-Host '   - Party Copy / Paste with Reunion team codes, and the Home music box (Menus)'
-Write-Host '   - Fixes to Reunion''s own mods: the ATB gauge shows all bars (up to 14; Reunion stops at 10)'
+Write-Host '   - Fixes to Reunion''s own mods: the ATB gauge shows all bars (up to 14; Reunion stops at 10); co-op with this PC as host gives the guests their own characters and everyone''s damage'
 Write-Host ''
 Show-Status
 Write-Host ''

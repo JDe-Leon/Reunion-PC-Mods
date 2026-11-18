@@ -2,7 +2,8 @@
     // Reunion's launcher starts the game right after rewriting ffec-mods.txt; if the list was read before the patch put
     // our mods back in it, each is loaded from here (each mod itself makes sure it runs only once)
     [["__ffecDrawIntroPlus", "ffec-draw-intro-plus.js", "Draw Intro Plus"], ["__ffecPartyShare", "ffec-party-share.js", "Party Copy / Paste"],
-     ["__ffecHomeMusic", "ffec-home-music.js", "Home Music"]].forEach(function (m) {
+     ["__ffecHomeMusic", "ffec-home-music.js", "Home Music"],
+     ["__nyxCoopHost", "ffec-coop-host-fix.js", "Co-op Host Fix"]].forEach(function (m) {
       try {
         if (!globalThis[m[0]]) {
           Script.evaluate("/ffec-mods/" + m[1], '"use strict";\n' + File.readAllText(GD + "\\ffec-mods\\" + m[1]));

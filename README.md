@@ -9,6 +9,7 @@ There's one self-contained file to hand out: **`dist/Reunion Nyx Mods Patch.bat`
 | Draw Intro Plus (`ffec-draw-intro-plus.js`) | Draws | Picks the swordsman in the draw intro (Cloud, Zack, Young Sephiroth, Sephiroth, Angeal, Glenn, Matt), with a matching or random outfit and sword. The giant is picked at random. Replaces Reunion's own drawoutfit, drawmatch and drawcast. |
 | Party Copy / Paste (`ffec-party-share.js`) | Menus | **Copy** gets the team's Reunion code: it goes on the clipboard and into the server's Team Code popup.<br>**Paste** opens "Paste/Import Team". In that window, Paste brings in the team copied on this PC, and Import brings in a team by its code (Reunion's `!share` / `!copy`). |
 | Home Music (`ffec-home-music.js`) | Menus | A drop-up box in Home's bottom-right corner. It sets the song for Home and the menus that share it: any of 287 tracks, Game default, or Silence. |
+| Co-op Host Fix (`ffec-coop-host-fix.js`, plus edits to Reunion's `ffec-co-op.js`) | none (on unless `"coophost": false`) | With this PC hosting a co-op fight, the guests control their own characters, and every player's damage reaches the results. A PC port of the Android/iOS host fixes: the fight stays multi, every room member gets a user, each character is made for the player who brought it, the results numbers are built from the score's own fields (the game's ToBattleInput can't run), Retry works after the fight, a guest's stance changes reach the fight (the host's check took every stance change as its own player's; `"coopstance": false` turns that off), a guest that loads after the host closed the intro-skip vote still skips the intro (`"coopskiplate": false` turns that off; this part works with this PC as a guest), the speed button is hidden (it sat on the co-op chat button; `"coophostspeed": true` keeps it), and SpecialGaugeSync isn't relayed. `"coophostsolo": true` puts back Reunion's solo setup. |
 
 Party Copy / Paste and Home Music are PC ports of the Android mods (`mod-sources/party_share.js` and `home_music.js` in nyx/Reunion-Android-Mods). The iOS ports are in nyx/Reunion-iOS-Mods.
 
@@ -36,12 +37,15 @@ Reunion's core loads whatever `ffec-mods.txt` lists and verifies nothing.
 So the patch only touches the game folder and never changes Reunion's own folder.
 
 ## What it changes (game folder only)
-- **Mod files:** adds the three mod files to `ffec-mods\` and lists them in `ffec-mods.txt`.
+- **Mod files:** adds the four mod files to `ffec-mods\` and lists them in `ffec-mods.txt`.
 - **Reunion's Mods menu** (`ffec-mods\ffec-mods-tab.js`):
   - Draw Intro Plus's rows replace Reunion's three draw intro rows (Draws).
   - Party Copy / Paste and Home Music rows are added (Menus).
   - The inserted code sits between `/*draw-intro-plus:…*/` markers. It's anchored on `var ITEM = {};` and `function inGroup(`, not on Reunion's row text, so it carries over to new Reunion versions.
   - If Reunion wrote its mod list without our mods, the Mods menu file loads them itself. Each mod runs only once.
+- **Edits of Reunion's own mod files** (each replacement marked `/*nyx:<tag>*/`, taken out by Remove; skipped with a warning if Reunion's text changed):
+  - `ffec-atb-spacing.js`: no 10-bar cap (the gauge shows up to 14).
+  - `ffec-co-op.js`: BOSS_SOLO off, the role/room/fight shared as `globalThis.__nyxCoop`, results through `__nyxBattleInput`, type 75 not relayed.
 - **Switches** (`ffec-features.json`):
   - Reunion's `drawoutfit`, `drawmatch` and `drawcast` are kept false.
   - Our switches are kept through Reunion's rewrites, because its launcher keeps keys it doesn't know: `drawpair`, `drawmix`, `drawch_*`, `partyshare`, `homemusic`, `homemusictrack`.
@@ -61,7 +65,7 @@ So the patch only touches the game folder and never changes Reunion's own folder
 
 ### Logs
 - **Patch:** `%ProgramData%\ReunionNyxMods\patch.log`
-- **In game:** `ffec-gadget.log`, lines tagged `[draw-intro+]`, `[party-share]` and `[home-music]`
+- **In game:** `ffec-gadget.log`, lines tagged `[draw-intro+]`, `[party-share]`, `[home-music]`, `[co-op]` and `[co-op host]`
 
 ## Layout
 | Path | What |
@@ -69,7 +73,7 @@ So the patch only touches the game folder and never changes Reunion's own folder
 | `src/patcher.ps1` | the patcher (embedded in the .bat) |
 | `src/tab-items.js`, `src/tab-groups.js` | the code inserted into Reunion's Mods menu |
 | `src/ffec-draw-intro-plus.tpl.js`, `src/drawdata.json` | Draw Intro Plus; the build fills `__DRAWDATA__` in from the JSON |
-| `src/ffec-party-share.js`, `src/ffec-home-music.js` | the PC ports |
+| `src/ffec-party-share.js`, `src/ffec-home-music.js`, `src/ffec-coop-host-fix.js` | the PC ports |
 | `build.ps1` | builds `dist/` |
 | `dist/Reunion Nyx Mods Patch.bat` | the file to hand out (built) |
 | `reunion-mods/` | Reunion's own PC mods as its launcher installed them on 2026-11-18. Kept for reference: it shows what the patch anchors to. |

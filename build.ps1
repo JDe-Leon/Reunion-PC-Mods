@@ -12,7 +12,7 @@ $data = ([IO.File]::ReadAllText((Join-Path $src 'drawdata.json'))).Trim()
 $mod = B64File (Join-Path $src 'ffec-draw-intro-plus.tpl.js') @{ '__DRAWDATA__' = $data }
 $ps = [IO.File]::ReadAllText((Join-Path $src 'patcher.ps1'))
 $party = B64File (Join-Path $src 'ffec-party-share.js'); $music = B64File (Join-Path $src 'ffec-home-music.js')
-$ps = $ps.Replace('__VERSION__', $Version).Replace('__JS_MOD__', $mod).Replace('__JS_PARTYSHARE__', $party).Replace('__JS_HOMEMUSIC__', $music).Replace('__JS_ITEMS__', (B64File (Join-Path $src 'tab-items.js'))).Replace('__JS_GROUPS__', (B64File (Join-Path $src 'tab-groups.js')))
+$ps = $ps.Replace('__VERSION__', $Version).Replace('__JS_MOD__', $mod).Replace('__JS_PARTYSHARE__', $party).Replace('__JS_HOMEMUSIC__', $music).Replace('__JS_COOPHOST__', (B64File (Join-Path $src 'ffec-coop-host-fix.js'))).Replace('__JS_ITEMS__', (B64File (Join-Path $src 'tab-items.js'))).Replace('__JS_GROUPS__', (B64File (Join-Path $src 'tab-groups.js')))
 $bat = @'
 @echo off
 setlocal
