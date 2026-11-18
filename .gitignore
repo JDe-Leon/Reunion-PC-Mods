@@ -1,7 +1,10 @@
-# whitelist: only mod sources and docs
+# whitelist: patch sources, the built patch, Reunion reference mods, docs
 *
 !*/
-!ffec-mods/*.js
+!src/*
+!build.ps1
+!dist/Reunion Nyx Mods Patch.bat
+!reunion-mods/*.js
 !README.md
 !CLAUDE.md
 !.gitignore

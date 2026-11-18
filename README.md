@@ -1,12 +1,78 @@
-# Reunion PC Mods
+# Reunion Nyx Mods Patch
 
-Reunion's PC client mods (`ffec-mods/*.js`, loaded by the Frida gadget from the game folder's `ffec-mods\`),
-tracked so fixes can be proposed to Reunion's mod author (Jabro).
+Nyx's mods for FF7EC Reunion's PC client. They're added to the game folder next to Reunion's own mods.
 
-- The first commit is Reunion's mods exactly as the Reunion launcher installed them (2026-11-18).
-- Later commits are proposed changes, one per commit, each saying what it fixes and how it was verified.
+There's one self-contained file to hand out: **`dist/Reunion Nyx Mods Patch.bat`**. Run it; it asks for administrator rights.
 
-The Reunion launcher checks the installed mod files and restores (and refuses to run with) edited ones, so a change
-here reaches players only once Jabro ships it in Reunion.
+| Mod | Mods menu | What it does |
+|---|---|---|
+| Draw Intro Plus (`ffec-draw-intro-plus.js`) | Draws | Picks the swordsman in the draw intro (Cloud, Zack, Young Sephiroth, Sephiroth, Angeal, Glenn, Matt), with a matching or random outfit and sword. The giant is picked at random. Replaces Reunion's own drawoutfit, drawmatch and drawcast. |
+| Party Copy / Paste (`ffec-party-share.js`) | Menus | **Copy** gets the team's Reunion code: it goes on the clipboard and into the server's Team Code popup.<br>**Paste** opens "Paste/Import Team". In that window, Paste brings in the team copied on this PC, and Import brings in a team by its code (Reunion's `!share` / `!copy`). |
+| Home Music (`ffec-home-music.js`) | Menus | A drop-up box in Home's bottom-right corner. It sets the song for Home and the menus that share it: any of 287 tracks, Game default, or Silence. |
 
-Sister repos: nyx/Reunion-Android-Mods, nyx/Reunion-iOS-Mods (their ports of these mods).
+Party Copy / Paste and Home Music are PC ports of the Android mods (`mod-sources/party_share.js` and `home_music.js` in nyx/Reunion-Android-Mods). The iOS ports are in nyx/Reunion-iOS-Mods.
+
+## Using it
+| Option | What it does |
+|---|---|
+| **1 Install + play** | Patches now, then starts the game.<br>Also adds a background task, "Reunion Nyx Mods Patch" in Task Scheduler, which starts at sign-in. It re-applies the patch within a second of Reunion rewriting its mod files (every Play, every Reunion update).<br>Installing removes the pre-2.0 "Reunion Draw Intro Patch" task. |
+| **2 Play** | Makes sure the patch is in, then starts `FF7EC.exe` straight from the game folder.<br>This skips Reunion's Play button, which rewrites the mod folder right before the game starts. Reunion's mod loader stays in the game folder and still loads everything.<br>Connect with the FF7EC Reunion launcher at least once first.<br>Shortcut form: `"Reunion Nyx Mods Patch.bat" play` |
+| **3 Patch once** | Patches now only. This is undone the next time Reunion's Play button rewrites the files. |
+| **4 Remove** | Stops the task and restores Reunion's files. |
+
+- To skip the menu, run `"Reunion Nyx Mods Patch.bat"` with `install`, `play`, `once` or `remove`.
+- After updating the .bat, run **Install** again, because the background task keeps its own copy.
+
+## Why it's a patch
+The patch has to re-apply itself because of how Reunion's launcher (`ff7ec-connect.ps1`) handles mod files. The launcher is a mirror, not anti-tamper:
+- **At every start:** it re-downloads any of its own files that differ from the server's list (`/modder/manifest`).
+- **When you press Play:**
+  - it copies the server's mods into the game folder's `ffec-mods\`;
+  - it deletes anything the server doesn't list;
+  - it rewrites `ffec-mods.txt`.
+
+Reunion's core loads whatever `ffec-mods.txt` lists and verifies nothing.
+
+So the patch only touches the game folder and never changes Reunion's own folder.
+
+## What it changes (game folder only)
+- **Mod files:** adds the three mod files to `ffec-mods\` and lists them in `ffec-mods.txt`.
+- **Reunion's Mods menu** (`ffec-mods\ffec-mods-tab.js`):
+  - Draw Intro Plus's rows replace Reunion's three draw intro rows (Draws).
+  - Party Copy / Paste and Home Music rows are added (Menus).
+  - The inserted code sits between `/*draw-intro-plus:…*/` markers. It's anchored on `var ITEM = {};` and `function inGroup(`, not on Reunion's row text, so it carries over to new Reunion versions.
+  - If Reunion wrote its mod list without our mods, the Mods menu file loads them itself. Each mod runs only once.
+- **Switches** (`ffec-features.json`):
+  - Reunion's `drawoutfit`, `drawmatch` and `drawcast` are kept false.
+  - Our switches are kept through Reunion's rewrites, because its launcher keeps keys it doesn't know: `drawpair`, `drawmix`, `drawch_*`, `partyshare`, `homemusic`, `homemusictrack`.
+
+### Draw Intro Plus details
+- **Physics:** the hair and coat fixes are always on for swordsmen other than Cloud.
+  - Hair: the springs get "cancel move" (`drawhaircancel` 0.8), and hair is kept within `drawhairdeg` (20°) of rest.
+  - Coat: the colliders that keep it off the body are enlarged ×`drawcoatpad` (1.2).
+- **Proportions:** the swapped-in body keeps its own proportions under Cloud's animation (since 1.8).
+- **Testing:** `"drawforce": "49:49010"` (character:outfit) picks that combination every time.
+
+### Game folders
+- **Patched:** every game folder that has Reunion's mods.
+- **Where it looks:**
+  - the "Play without Steam" copy listed in `%LOCALAPPDATA%\FF7EC Reunion\steamfree.json`, checked for every user profile;
+  - Steam's own install, in every Steam library.
+
+### Logs
+- **Patch:** `%ProgramData%\ReunionNyxMods\patch.log`
+- **In game:** `ffec-gadget.log`, lines tagged `[draw-intro+]`, `[party-share]` and `[home-music]`
+
+## Layout
+| Path | What |
+|---|---|
+| `src/patcher.ps1` | the patcher (embedded in the .bat) |
+| `src/tab-items.js`, `src/tab-groups.js` | the code inserted into Reunion's Mods menu |
+| `src/ffec-draw-intro-plus.tpl.js`, `src/drawdata.json` | Draw Intro Plus; the build fills `__DRAWDATA__` in from the JSON |
+| `src/ffec-party-share.js`, `src/ffec-home-music.js` | the PC ports |
+| `build.ps1` | builds `dist/` |
+| `dist/Reunion Nyx Mods Patch.bat` | the file to hand out (built) |
+| `reunion-mods/` | Reunion's own PC mods as its launcher installed them on 2026-11-18. Kept for reference: it shows what the patch anchors to. |
+
+## Build
+Run `powershell -File build.ps1 -Version 2.0`. It turns `src/` into `dist/`: the .bat, plus the plain mod files for reading.
