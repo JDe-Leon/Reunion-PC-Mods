@@ -307,6 +307,29 @@
           } });
         })();
 
+        // ---- 7b. the host's co-op fight runs at 1x (11-18). The host's ATB filled twice as fast as the guest's: the host's
+        // fight is a local one, so BattleSystem.ApplyBattleSpeedIndex applied the player's saved battle speed (x2) to the
+        // Event time layer, while a server-run co-op fight (every guest) runs at 1x. In a hosted co-op fight the game's own
+        // BattleSystem.ResetEventTime puts it back to 1x right after. The saved setting is not changed (solo fights keep
+        // it). "coophostspeed": true keeps the host's speed. Same on Android and iOS (B14).
+        (function () {
+          var BS = img.class("Command.Battle.BattleSystem");
+          var ap = findM(BS, "ApplyBattleSpeedIndex", 0), rs = findM(BS, "ResetEventTime", 0);
+          if (!ap || !rs) { wlog("! host 1x speed not installed (ApplyBattleSpeedIndex " + !!ap + ", ResetEventTime " + !!rs + ")"); return; }
+          var reset = new NativeFunction(rs.virtualAddress, "void", ["pointer", "pointer"]), nLog = 0;
+          Interceptor.attach(ap.virtualAddress, {
+            onEnter: function (a) { this.bs = a[0]; },
+            onLeave: function () {
+              try {
+                if (!hostFight() || feat("coophostspeed", false)) return;
+                reset(this.bs, rs.handle);
+                if (nLog++ < 6) wlog("battle speed kept at 1x (this PC hosts the co-op fight)");
+              } catch (e) { wlog("! host 1x speed: " + e); }
+            }
+          });
+          wlog("host 1x speed installed");
+        })();
+
         // ---- 8. a guest that loads late still skips the intro (11-18). The intro-skip vote closes on the first player's skip
         // and the game then deletes it. A guest whose intro starts after that (it loaded slower than the host) waits for a
         // vote that no longer exists: it played the whole intro and its own skip did nothing. Here the finished vote is
@@ -321,7 +344,8 @@
           var SKIP = 4;   // VoteType.WaveEnterCutsceneSkip
           var fStart = new NativeFunction(vS.virtualAddress, "void", ["pointer", "int", "int64", "int", "pointer"]);
           var fFinish = new NativeFunction(vF.virtualAddress, "void", ["pointer", "int", "int64", "int64", "pointer"]);
-          var done = null, replaying = false;   // done: {vm, key, result, at, used}
+          var done = null, replaying = false, open = false;   // done: {vm, key, result, at, used}; open: intro skip button up
+          var endM = findM(CSk, "End", 0);
           // the vote alone didn't end the intro (11-18 test): the intro cutscene is also stopped, as the skip does
           var CMk = null; try { CMk = img.class("Command.Cutscene.CutsceneManager"); } catch (e) {}
           var cmStop = CMk ? findM(CMk, "Stop", 0) : null, cmInst = null;
@@ -329,10 +353,14 @@
             Interceptor.attach(m.virtualAddress, { onEnter: function (a) { cmInst = a[0]; } });
           });
           var fStop = cmStop ? new NativeFunction(cmStop.virtualAddress, "void", ["pointer", "pointer"]) : null;
-          Interceptor.attach(gaMod.base.add(0x14901F0), { onEnter: function () { done = null; } });
+          Interceptor.attach(gaMod.base.add(0x14901F0), { onEnter: function () { done = null; open = false; } });
+          if (endM) Interceptor.attach(endM.virtualAddress, { onEnter: function () { open = false; } });
           Interceptor.attach(vF.virtualAddress, { onEnter: function (a) {
             if (replaying || a[1].toInt32() !== SKIP) return;
             done = { vm: a[0], key: int64(a[2].toString()), result: int64(a[3].toString()), at: Date.now(), used: false, tapped: false };
+            // the vote closed while this game's intro was already up (the host's skip came in during it): if the game
+            // hasn't ended the intro itself 700 ms later, skip it here (before, this case needed a tap)
+            if (open && endM) { var d0 = done; setTimeout(function () { if (open && done === d0) replay("vote closed during this game's intro"); }, 700); }
           } });
           var replay = function (why) {
             if (!done || done.used || Date.now() - done.at > 60000 || !feat("coopskiplate", true)) return;
@@ -348,6 +376,7 @@
           };
           // intro starts after the vote closed: skip a moment later (the intro's own listener is set up by then)
           Interceptor.attach(beg.virtualAddress, { onEnter: function () {
+            open = true;
             if (!done || done.used) return;
             setTimeout(function () { replay("intro began late"); }, 700);
           } });
