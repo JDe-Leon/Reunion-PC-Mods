@@ -1,0 +1,7 @@
+# whitelist: only mod sources and docs
+*
+!*/
+!ffec-mods/*.js
+!README.md
+!CLAUDE.md
+!.gitignore
