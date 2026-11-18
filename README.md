@@ -54,6 +54,7 @@ So the patch only touches the game folder and never changes Reunion's own folder
 - **Physics:** the hair and coat fixes are always on for swordsmen other than Cloud.
   - Hair: the springs get "cancel move" (`drawhaircancel` 0.8), and hair is kept within `drawhairdeg` (20°) of rest.
   - Coat: the colliders that keep it off the body are enlarged ×`drawcoatpad` (1.2).
+  - Hair rest (since 2.2): each hair spring returns to the outfit's own angles, not to the Cloud pose it can start in. Without this, Zack's Festive Jacket once had his bangs swept to the side.
 - **Proportions:** the swapped-in body keeps its own proportions under Cloud's animation (since 1.8).
 - **Testing:** `"drawforce": "49:49010"` (character:outfit) picks that combination every time.
 
