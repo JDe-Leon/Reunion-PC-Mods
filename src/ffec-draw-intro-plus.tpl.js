@@ -13,7 +13,8 @@
 //    (phy_hair*) are kept softly within drawhairdeg (default 20) degrees of the outfit's rest shape.
 //  * Coat fix (always on), every swapped-in model: springs at full rate, collider radii x drawcoatpad
 //    (default 1.2) so coats clip through legs less.
-//  * Hair springs rest at the outfit's own angles, not the Cloud pose they start in (2.2; Zack 20016's bangs).
+//  * Hair springs rest at the outfit's own angles, not the Cloud pose they start in (2.2), and hair bones without a
+//    Spring that Cloud's animation turns (Zack 20016's bang roots) are held at the outfit's own rest (2.3).
 //  * Testing: "drawforce": "<character>:<outfit>" in ffec-features.json picks that combination every time.
 //  * The giant: Iron Giant, Astral Iron Giant or Unyielding Giant at random (no switch).
 // The "wear the costume?" check in GachaCutsceneMainBase.Setup (call ; cmp eax,1 ; jne) is found by scanning Setup's
@@ -232,7 +233,7 @@
           if (coatLogs++ < 8) wlog("coat: " + springs.length + " springs (" + none + " without colliders), " + cols.length + " colliders" + (structs ? ", " + structs + " struct entries left alone" : "") + "; radius x" + pad + " on " + scaled + " field(s)" + (eg.length ? " e.g. " + eg.join(", ") : "") + (q.length ? "; managers: " + q.join(", ") : "; managers already full rate"));
         };
         var setupHair = function (model, origT) {
-          hair = []; hairGen = gen; hairFrames = 0; hairMax = 0; hairHits = 0; hairJumps = 0; hairResets = []; hairLastHip = null; hairTick.cfg = null; hairAnim = [];
+          hair = []; hairGen = gen; hairFrames = 0; hairMax = 0; hairHits = 0; hairJumps = 0; hairResets = []; hairLastHip = null; hairTick.cfg = null; hairAnim = []; hairHold = [];
           var hc = hairCfg(); if (!hc.on) return;
           // 1.3 (tester: young Sephiroth 49010 had a necklace up in his hair): only hair bones (phy_hair*) get the limit -
           // accessories and coats hang under gravity far from their rest pose, and the limit held them up
@@ -251,6 +252,14 @@
               var byNm = {}; hair.forEach(function (h) { byNm[h.nm] = h; });
               compsOf(model, SPK.type.object).forEach(function (c) { try { var h = byNm[nameOf(c.method("get_transform").invoke())]; if (h) h.spr = c.handle.add(dlr.offset); } catch (e) {} });
             } else if (hairLogs < 8) wlog("hair: no Spring._defaultLocalRotation - rest fix skipped");
+            // 2.3 (tester log, Zack 20016: "far from their own rest: phy_hair01_01 142 deg (no Spring), phy_hair01_02 127 deg
+            // (no Spring)"): the bang roots are plain bones, no Spring - Cloud's animation sets them to Cloud's bang angle
+            // every frame. Hair bones without a Spring that share a name with Cloud's are held at the outfit's own rest:
+            // right before the springs run (SpringManager.ManualUpdate, which LateUpdate calls), so the strands hanging off them
+            // swing from the right angle, and again before drawing.
+            hairHold = hair.filter(function (h) { return !h.spr && cn[h.nm]; }); hairHoldMax = 0;
+            if (hairHold.length) hookHold();
+            if (hairLogs < 8) wlog("hair: " + hairHold.length + " hair bone(s) without a Spring, held at the outfit's own rest" + (hairHold.length ? " (" + hairHold.map(function (h) { return h.nm; }).slice(0, 10).join(", ") + ")" : ""));
             if (hairLogs < 8) wlog("hair: outfit " + outfit + " - " + shared.length + " of " + hair.length + " phy_ bones share a name with Cloud's" + (shared.length ? " (" + shared.slice(0, 10).join(", ") + (shared.length > 10 ? ", ..." : "") + ")" : ""));
           } catch (e) {}
           hairHip = findDeep(model, function (n) { return /^(c_)?hip$/i.test(n) || /^hips?$/i.test(n) || /^pelvis$/i.test(n); });
@@ -264,12 +273,34 @@
           try { setupCancelMove(model, origT); } catch (e) { wlog("! hair: cancel move: " + e); }
           if (hairLogs++ < 8) wlog("hair: " + hair.length + " phy_hair bones, limit " + hc.deg + " deg, hips " + (hairHip ? nameOf(hairHip) : "not found") + ", " + hairResets.length + " spring component(s) with a reset" + (hairResets.length ? " (" + hairResets[0].m.class.name + "." + hairResets[0].m.name + ")" : "") + (qGet && qSet ? "" : " (slow path)"));
         };
+        var hairHold = [], hairHoldMax = 0, holdHooked = false;
+        var holdApply = function () {
+          for (var i = 0; i < hairHold.length; i++) {
+            var h = hairHold[i]; if (!alive(h.t)) { hairHold = []; return; }
+            var q = readQ(h.t), ang = qAng(q, h.rest);
+            if (ang < 0.5 * Math.PI / 180) continue;
+            if (ang > hairHoldMax) hairHoldMax = ang;
+            writeQ(h.t, h.rest);
+          }
+        };
+        var hookHold = function () {
+          if (holdHooked) return; holdHooked = true;
+          var SM = springKinds().filter(function (k) { return k.name === "SpringManager"; })[0], n = 0;
+          if (SM) // ManualUpdate only: LateUpdate is a tiny stub that tail-calls it (iOS: mov w1,#1 ; b ManualUpdate, 8 bytes - too
+          // short to hook safely), so this one hook covers both
+          [["ManualUpdate", 1]].forEach(function (d) {
+            var m = SM.tryMethod(d[0], d[1]); if (!m) return;
+            try { Interceptor.attach(m.virtualAddress, { onEnter: function () { if (hairHold.length && hairGen === gen) try { holdApply(); } catch (e) { hairHold = []; } } }); n++; } catch (e) { wlog("! hair hold hook " + d[0] + ": " + e); }
+          });
+          wlog("hair hold: " + (n ? "before the springs run (" + n + " SpringManager hook(s))" : "no SpringManager hook - before drawing only"));
+        };
         var hairTick = function () {
           if (hairGen !== gen) { hair = []; return; }
           hairFrames++;
           if (!hairTick.cfg || hairFrames % 60 === 0) hairTick.cfg = hairCfg();
           if (!hairTick.cfg.on) return;
           var L = hairTick.cfg.deg * Math.PI / 180;
+          if (hairHold.length) { holdApply(); if (hairFrames === 90 && hairLogs < 8) wlog("hair: 1.5 s in, the held bone(s) had been turned up to " + (hairHoldMax * 180 / Math.PI).toFixed(0) + " deg off their own rest (0 = the animation left them alone)"); }
           {
             for (var a = 0; a < hair.length; a++) {
               var ha = hair[a]; if (!ha.spr) continue;

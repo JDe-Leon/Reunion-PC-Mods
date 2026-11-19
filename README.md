@@ -8,7 +8,7 @@ There's one self-contained file to hand out: **`dist/Reunion Nyx Mods Patch.bat`
 |---|---|---|
 | Draw Intro Plus (`ffec-draw-intro-plus.js`) | Draws | Picks the swordsman in the draw intro (Cloud, Zack, Young Sephiroth, Sephiroth, Angeal, Glenn, Matt), with a matching or random outfit and sword. The giant is picked at random. Replaces Reunion's own drawoutfit, drawmatch and drawcast. |
 | Party Copy / Paste (`ffec-party-share.js`) | Menus | **Copy** gets the team's Reunion code: it goes on the clipboard and into the server's Team Code popup.<br>**Paste** opens "Paste/Import Team". In that window, Paste brings in the team copied on this PC, and Import brings in a team by its code (Reunion's `!share` / `!copy`). |
-| Home Music (`ffec-home-music.js`) | Menus | A drop-up box in Home's bottom-right corner. It sets the song for Home and the menus that share it: any of 287 tracks, Game default, or Silence. |
+| Home Music (`ffec-home-music.js`) | Menus | A drop-up box in Home's bottom-right corner. It sets the song for Home and the menus that share it: any of 287 tracks, Game default, Silence, or Random (a new track each time you come back to Home). On a new account, the new-player missions bar along the bottom is moved up above the box. |
 | Co-op Host Fix (`ffec-coop-host-fix.js`, plus edits to Reunion's `ffec-co-op.js`) | none (on unless `"coophost": false`) | With this PC hosting a co-op fight, the guests control their own characters, and every player's damage reaches the results. A PC port of the Android/iOS host fixes: the fight stays multi, every room member gets a user, each character is made for the player who brought it, the results numbers are built from the score's own fields (the game's ToBattleInput can't run), Retry works after the fight, a guest's stance changes reach the fight (the host's check took every stance change as its own player's; `"coopstance": false` turns that off), a guest that loads after the host closed the intro-skip vote still skips the intro, by itself, also when the host's skip arrives during this PC's intro (`"coopskiplate": false` turns that off; this part works with this PC as a guest), the fight runs at 1x (the host's saved x2 battle speed made its ATB and animations run twice as fast as the guests'; solo fights keep the saved speed) and the speed button is hidden (it sat on the co-op chat button; `"coophostspeed": true` keeps both the speed and the button), and SpecialGaugeSync isn't relayed. `"coophostsolo": true` puts back Reunion's solo setup. |
 
 Party Copy / Paste and Home Music are PC ports of the Android mods (`mod-sources/party_share.js` and `home_music.js` in nyx/Reunion-Android-Mods). The iOS ports are in nyx/Reunion-iOS-Mods.
@@ -48,13 +48,14 @@ So the patch only touches the game folder and never changes Reunion's own folder
   - `ffec-co-op.js`: BOSS_SOLO off, the role/room/fight shared as `globalThis.__nyxCoop`, results through `__nyxBattleInput`, type 75 not relayed.
 - **Switches** (`ffec-features.json`):
   - Reunion's `drawoutfit`, `drawmatch` and `drawcast` are kept false.
-  - Our switches are kept through Reunion's rewrites, because its launcher keeps keys it doesn't know: `drawpair`, `drawmix`, `drawch_*`, `partyshare`, `homemusic`, `homemusictrack`.
+  - Our switches are kept through Reunion's rewrites, because its launcher keeps keys it doesn't know: `drawpair`, `drawmix`, `drawch_*`, `partyshare`, `homemusic`, `homemusictrack`, `homemusicbarlift` (how far the missions bar is raised, default 85).
 
 ### Draw Intro Plus details
 - **Physics:** the hair and coat fixes are always on for swordsmen other than Cloud.
   - Hair: the springs get "cancel move" (`drawhaircancel` 0.8), and hair is kept within `drawhairdeg` (20°) of rest.
   - Coat: the colliders that keep it off the body are enlarged ×`drawcoatpad` (1.2).
-  - Hair rest (since 2.2): each hair spring returns to the outfit's own angles, not to the Cloud pose it can start in. Without this, Zack's Festive Jacket once had his bangs swept to the side.
+  - Hair rest (since 2.2): each hair spring returns to the outfit's own angles, not to the Cloud pose it can start in.
+  - Bang roots (since 2.3): hair bones with no spring that share a name with Cloud's are held at the outfit's own angle. Cloud's animation would otherwise set them to his angles every frame, which swept Zack's Festive Jacket bangs to the side.
 - **Proportions:** the swapped-in body keeps its own proportions under Cloud's animation (since 1.8).
 - **Testing:** `"drawforce": "49:49010"` (character:outfit) picks that combination every time.
 
