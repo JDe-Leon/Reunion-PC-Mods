@@ -37,6 +37,16 @@
         var dom = I.domain.assembly("Command.Domain").image;   // PartyInfo, ErrorResponse live here, not in Assembly-CSharp
         var PINFO = dom.class("Command.Work.PartyInfo");
         var ERR = dom.class("Command.Entity.ErrorResponse");
+        // x64 Windows (11-24): a method returning a struct that isn't 1/2/4/8 bytes (UniTask is 16) gets a hidden
+        // return pointer as its FIRST argument, so "this" is a[1] and every argument moves up one. ARM64 (Android /
+        // iOS) passes that pointer in x8, which is why the same indexes worked there. RO(method) = 0 or 1.
+        var RO = function (mt) {
+          try {
+            if (Process.arch !== "x64" || mt.returnType.name === "System.Void") return 0;
+            var k = mt.returnType.class; if (!k.isValueType) return 0;
+            var n = k.instanceSize - 16; return (n === 1 || n === 2 || n === 4 || n === 8) ? 0 : 1;
+          } catch (e) { return 0; }
+        };
         var GUIU = I.domain.assembly("UnityEngine.IMGUIModule").image.class("UnityEngine.GUIUtility");
         var TMP = I.domain.assembly("Unity.TextMeshPro").image.class("TMPro.TextMeshProUGUI");
         var none = function () { return I.corlib.class("System.Threading.CancellationToken").method("get_None").invoke(); };
@@ -93,8 +103,24 @@
         } });
 
         // 2. Copy: remember the screen, wait for the game's "copied" banner, then ask the server for a code
+        // PC 11-24: Copy sent nothing and logged nothing, so each step logs, and a watch on the screen's copied party
+        // sends "!share" too should the "copied" banner check not match (whichever comes first; copyAt = 0 after)
+        var copiedOf = function () { try { var v = screen.field("_copyPartyInfo").value; return v && !v.isNull() ? v.handle.toString() : null; } catch (e) { return "?" + e; } };
+        var oCopy = RO(PS.method("OpenPartyCopyModalAsync")), oInfo = RO(PS.method("PlayInformationAsync")), oUpd = RO(PS.method("UpdatePartyInfoAsync"));
+        wlog("argument offsets (hidden return pointer): copy window " + oCopy + ", banner " + oInfo + ", rename " + oUpd);
         Interceptor.attach(PS.method("OpenPartyCopyModalAsync").virtualAddress, { onEnter: function (a) {
-          screen = new I.Object(a[0]); copyAt = Date.now();
+          screen = new I.Object(a[oCopy]); var at = copyAt = Date.now(), before = copiedOf();
+          wlog("copy: the game's copy window opened (on " + isOn() + ", copied before " + before + ")");
+          var tries = 0, watch = function () {
+            if (copyAt !== at) return;                       // the banner path took it, or a newer copy started
+            var now = copiedOf();
+            if (now && now !== before && now.charAt(0) !== "?") {
+              if (!isOn()) { wlog("copy: party copied, Party Copy / Paste is off"); copyAt = 0; return; }
+              copyAt = 0; wlog("copy: party copied (no banner seen)"); later(400, shareGo, "share"); return;
+            }
+            if (++tries < 60) later(500, watch, "copy watch"); else wlog("copy: no copied party after 30 s (" + now + ")");
+          };
+          later(500, watch, "copy watch");
         } });
         var shareGo = function () {
           var src = screen.field("_copyPartyInfo").value;
@@ -110,10 +136,11 @@
           screen.method("UpdatePartyInfoAsync").invoke(none(), -1, target, renamed);
         };
         Interceptor.attach(PS.method("PlayInformationAsync").virtualAddress, { onEnter: function (a) {
-          if (!copyAt || Date.now() - copyAt > 30000 || !isOn()) return;
-          if (screen && !a[0].equals(screen.handle)) return;
+          if (!copyAt || Date.now() - copyAt > 30000) return;
+          if (!isOn()) { wlog("copy: banner seen, Party Copy / Paste is off"); return; }
+          if (screen && !a[oInfo].equals(screen.handle)) { wlog("copy: banner on another screen (" + a[oInfo] + " vs " + screen.handle + ")"); return; }
           copyAt = 0;
-          wlog("copy: the game copied the party (banner \"" + str(new I.String(a[2])) + "\")");
+          wlog("copy: the game copied the party (banner \"" + str(new I.String(a[oInfo + 2])) + "\")");
           later(400, shareGo, "share");
         } });
 
@@ -265,16 +292,17 @@
 
         // the rename window's Change: a code becomes "!copy <code>". Every rename is logged (argument order check).
         Interceptor.attach(PS.method("UpdatePartyInfoAsync").virtualAddress, { onEnter: function (a) {
-          // a0 screen, a1 ct, a2 partyIndex, a3 targetPartyInfo, a4 updatedPartyInfo
-          var n3 = nameOf(a[3]), n4 = nameOf(a[4]);
-          wlog("rename request: slot " + a[2].toInt32() + ", target \"" + n3 + "\", updated \"" + n4 + "\"");
+          // a0 screen, a1 ct, a2 partyIndex, a3 targetPartyInfo, a4 updatedPartyInfo (each one later on PC: oUpd)
+          var A3 = a[oUpd + 3], A4 = a[oUpd + 4];
+          var n3 = nameOf(A3), n4 = nameOf(A4);
+          wlog("rename request: slot " + a[oUpd + 2].toInt32() + ", target \"" + n3 + "\", updated \"" + n4 + "\"");
           if (!pasteModal) return;
           var typed = null; try { typed = str(new I.Object(pasteModal).field("_inputText").value); } catch (e) {}
           pasteModal = null;
           var m = typed && /^\s*(?:!copy\s+)?([0-9A-Za-z]{4,16})\s*$/.exec(typed);
           if (!m) { wlog("paste: \"" + typed + "\" is not a team code, sent as typed"); return; }
           // the argument carrying the new name is the one holding what was typed
-          [a[3], a[4]].forEach(function (p) {
+          [A3, A4].forEach(function (p) {
             if (nameOf(p) !== typed) return;
             setName(new I.Object(p), "!copy " + m[1]);
             wlog("paste: sending !copy " + m[1]);
