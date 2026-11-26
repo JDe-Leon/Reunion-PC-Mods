@@ -14,6 +14,19 @@
 // panel (friend_status_2) 3 rows, the top one (friend_status_1) 4 rows; the F1/F2 pop-ups (friend_status_mini_N) follow.
 // Any server. OFF unless "iconrows": true in ffec-features.json (Reunion > Battle). Takes effect next fight.
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function ilog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [all-buff-icons] " + s + "\n"); f.close(); } catch (e) {} }
@@ -49,10 +62,11 @@
     return on;
   }
   var fails = 0, logs = 0;
-  // code patches (game 4.0.0): [RVA, original bytes, patched bytes]
+  // code patches (game 4.0.0 bytes checked): [[class, method, offset inside it], original bytes, patched bytes]
+  var IP = "Command.Battle.CharacterStatusEffectIconPresenter";
   var PATCHES = [
-    [0x138BAC0, [0x40], [0xC3]],                                                    // page timer lambda: ret
-    [0x1381692, [0x44, 0x8D, 0x24, 0x40, 0x45, 0x03, 0xE4, 0x8D, 0x04, 0x40, 0x8D, 0x04, 0x45, 0x05, 0x00, 0x00, 0x00],
+    [[IP + "/<>c__DisplayClass37_0", "<Setup>b__15", 0], [0x40], [0xC3]],                // page timer lambda: ret
+    [[IP, "UpdateIconsActive", 0x82], [0x44, 0x8D, 0x24, 0x40, 0x45, 0x03, 0xE4, 0x8D, 0x04, 0x40, 0x8D, 0x04, 0x45, 0x05, 0x00, 0x00, 0x00],
                 [0x45, 0x31, 0xE4, 0xB8, 0xFF, 0xFF, 0xFF, 0x7F, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90]]  // window 0..max
   ];
   function install() {
@@ -60,8 +74,7 @@
     if (!I) { ilog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll");
-        var at = PATCHES.map(function (p) { return ga.base.add(p[0]); });
+        var at = PATCHES.map(function (p) { return gameFn(I, p[0][0], p[0][1]).add(p[0][2]); });
         var ok = PATCHES.every(function (p, i) { var b = new Uint8Array(at[i].readByteArray(p[1].length)); for (var k = 0; k < b.length; k++) if (b[k] !== p[1][k]) return false; return true; });
         if (!ok) { ilog("NOT installed: game code is not the 4.0.0 bytes this was written for"); return; }
         var patched = false;
@@ -1061,3 +1074,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x138BAC0  Command.Battle.CharacterStatusEffectIconPresenter.<>c__DisplayClass37_0.<Setup>b__15(Int64)
+//   0x1381692  inside +0x82 of Command.Battle.CharacterStatusEffectIconPresenter.UpdateIconsActive()

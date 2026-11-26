@@ -113,6 +113,8 @@
       desc: "The exchange quantity picker goes past 999. Private server. Next game start." },
     { key: "steadytabs", title: "Menu Behaviour", sub: true, label: "Stage cards stay on your tab", def: false,
       desc: "Stage cards stop flipping between Rewards and Battle Effects. Next game start." },
+    { key: "shopcols", title: "Menu Behaviour", sub: true, label: "Shop items per row", choice: [3, 4, 5], init: 3, fmt: function (v) { return String(v); },
+      radio: true, desc: "Reopen the shop to see it." },
     { key: "logoskip", title: "Start-up", label: "Speed through the start-up logos",
       desc: "Skips the Square Enix x Applibot logos. Next game start." },
     { key: "gcskip", title: "Start-up", sub: true, label: "Faster scene changes",
@@ -649,8 +651,27 @@
         var h0 = rectH(tpl), p0 = -1; try { p0 = gridPrefH(tpl.method("GetChild", 1).invoke(1)); } catch (e) {}
         var g = INST.invoke(tpl.method("get_gameObject").invoke(), content), gt = g.method("get_transform").invoke();
         g.method("set_name").invoke(I.string("ffec-mods-group")); menuGroup = gt;
-        // 11-17: last, not first - at the top it pushed the starter-quest guide's Wallpaper button below the locked scroll
-        gt.method("SetAsLastSibling").invoke();
+        // 11-26: top by default. It only goes LAST when the menu can't scroll AND its rows overflow the viewport
+        // (the new-player starter-quest guide locks the scroll): there a section at the top pushes the lower buttons -
+        // Wallpaper - below the locked scroll, out of reach (the 11-17 bug). Everywhere else it belongs at the top.
+        (function placeSection() {
+          gt.method("SetAsFirstSibling").invoke();
+          try {
+            if (!UIM) UIM = I.domain.assembly("UnityEngine.UI").image;
+            var SRk = UIM.class("UnityEngine.UI.ScrollRect");
+            var LRi = UIM.class("UnityEngine.UI.LayoutRebuilder").method("ForceRebuildLayoutImmediate");
+            var vp = content.method("get_parent").invoke(), sr = null;
+            for (var t = content; t && !t.isNull(); t = t.method("get_parent").invoke()) {
+              var z = t.method("get_gameObject").invoke().method("GetComponent", 1).inflate(SRk).invoke();
+              if (!z.isNull()) { sr = z; break; }
+            }
+            try { LRi.invoke(content); } catch (e) {}
+            var canScroll = sr && !sr.isNull() && sr.method("get_enabled").invoke() && sr.method("get_vertical").invoke();
+            var overflow = rectH(content) > rectH(vp) + 1;
+            if (overflow && !canScroll) { gt.method("SetAsLastSibling").invoke(); mlog("menu: scroll locked, section last (rows " + Math.round(rectH(content)) + " > view " + Math.round(rectH(vp)) + ")"); }
+            else mlog("menu: section at top (overflow=" + overflow + " canScroll=" + canScroll + ")");
+          } catch (e) { gt.method("SetAsLastSibling").invoke(); mlog("menu: place guard failed, section last: " + e); }
+        })();
         if (ADAPTER) { var ad = inKids(g, ADAPTER); for (var i = 0; i < ad.length; i++) ad.get(i).method("set_enabled").invoke(false); }
         var tms = inKids(gt.method("GetChild", 1).invoke(0).method("get_gameObject").invoke(), TMPC);
         if (tms.length) tms.get(0).method("set_text").invoke(I.string("Reunion Mods"));

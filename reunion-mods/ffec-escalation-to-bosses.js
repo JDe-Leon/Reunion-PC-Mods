@@ -14,6 +14,16 @@
 // thread), the same step as Esc on the event page. The ScreenManager comes from ChangeWindow (RVA 0xD7DED0). Off with
 // "cardback": false.
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function clog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [escalation-to-bosses] " + s + "\n"); f.close(); } catch (e) {} }
@@ -23,16 +33,17 @@
     try { on = JSON.parse(File.readAllText(FF).replace(/^﻿/, "")).carddirect === true; } catch (e) { on = false; }
     return on;
   }
-  var CARDS = { 9971: 1, 9972: 1, 9973: 1 }, AREA_LIST = 2, EVENT_PAGE = 1, OFF_INFO = 0x50, OFF_LAYOUT = 0x58, logs = 0, fails = 0;
-  var RVA_SETUP = 0x1ABE070, RVA_CHANGE_LAYOUT = 0x1AD18F0, RVA_CHANGE_WINDOW = 0xD7DED0, RVA_HISTORY_BACK = 0xD7F930, RVA_DEVICE_UPDATE = 0x17F98B0;
+  var CARDS = { 9971: 1, 9972: 1, 9973: 1 }, AREA_LIST = 2, EVENT_PAGE = 1, logs = 0, fails = 0;
   var cardScreen = false, cardView = NULL, backPending = false, sm = NULL, backOn = true;
   var I = globalThis.Il2Cpp;
   if (!I) { clog("NOT installed: no Il2Cpp bridge"); return; }
   I.perform(function () {
     try {
-      var m = Process.getModuleByName("GameAssembly.dll");
-      var historyBack = new NativeFunction(m.base.add(RVA_HISTORY_BACK), "bool", ["pointer", "pointer"]);
-      Interceptor.attach(m.base.add(RVA_SETUP), {
+      var EV = "Command.OutGame.Event.EventAreaStoryToCategoryScreen", SM = "Command.UI.ScreenManager";
+      var par = I.domain.assembly("Assembly-CSharp").image.class(EV + "Parameter");
+      var OFF_INFO = par.field("<EventBaseInfo>k__BackingField").offset, OFF_LAYOUT = par.field("<EventAreaLayoutType>k__BackingField").offset;
+      var historyBack = new NativeFunction(gameFn(I, SM, "HistoryBack"), "bool", ["pointer", "pointer"]);
+      Interceptor.attach(gameFn(I, EV + "Presenter", "OnSetupAsync"), {
         onEnter: function (a) {
           cardScreen = false; cardView = NULL;
           try {
@@ -47,7 +58,7 @@
           } catch (e) { if (fails++ < 5) clog("failed: " + e); }
         }
       });
-      Interceptor.attach(m.base.add(RVA_CHANGE_LAYOUT), {
+      Interceptor.attach(gameFn(I, EV + "View", "ChangeLayoutAsync"), {
         onEnter: function (a) {
           try {
             var lay = a[3].toInt32();
@@ -58,8 +69,8 @@
           } catch (e) { if (fails++ < 5) clog("layout failed: " + e); }
         }
       });
-      Interceptor.attach(m.base.add(RVA_CHANGE_WINDOW), { onEnter: function (a) { sm = a[0]; } });
-      Interceptor.attach(m.base.add(RVA_DEVICE_UPDATE), {
+      Interceptor.attach(gameFn(I, SM, "ChangeWindow", ["System.Type", "Command.UI.IScreenSetupParameter", "System.Boolean", "System.Boolean"]), { onEnter: function (a) { sm = a[0]; } });
+      Interceptor.attach(gameFn(I, "Command.Device", "Update"), {
         onEnter: function () {
           if (!backPending) return; backPending = false; cardView = NULL;
           if (sm.isNull()) { clog("back: no ScreenManager seen"); return; }
@@ -70,3 +81,10 @@
     } catch (e) { clog("NOT installed: " + e); }
   });
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x1ABE070  Command.OutGame.Event.EventAreaStoryToCategoryScreenPresenter.OnSetupAsync(CancellationToken, EventAreaStoryToCategoryScreenParameter)
+//   0x1AD18F0  Command.OutGame.Event.EventAreaStoryToCategoryScreenView.ChangeLayoutAsync(CancellationToken, EventAreaStoryToCategoryScreenModel+EventAreaLayoutType)
+//   0xD7DED0  Command.UI.ScreenManager.ChangeWindow(Type, IScreenSetupParameter, Boolean, Boolean)
+//   0xD7F930  Command.UI.ScreenManager.HistoryBack()
+//   0x17F98B0  Command.Device.Update()
+//   fields  EventAreaStoryToCategoryScreenParameter: +0x50 <EventBaseInfo> (OFF_INFO), +0x58 <EventAreaLayoutType> (OFF_LAYOUT)

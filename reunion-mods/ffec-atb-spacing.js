@@ -8,6 +8,16 @@
 // Any server. OFF unless "atbeven": true in ffec-features.json (Reunion > Battle checkbox, 1.6.50; tester: an option,
 // not forced). 10-04: no segment-filled flash; shows at most 10 (the cap); laid out from the fill areas (no step between the base and extra fills); the segment-filled flash and max-ATB glows follow the even segments. Applied when a bar is built, so a change takes effect from the next fight. Logged to ffec-gadget.log as [atb-spacing].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function alog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [atb-spacing] " + s + "\n"); f.close(); } catch (e) {} }
@@ -168,8 +178,8 @@
             try { rescale(this.p); } catch (e) { if (fails++ < 8) alog("slider rescale failed: " + e); }
           }
         });
-        // AtbGaugePresenter.<>c__DisplayClass0_0.<Setup>b__0 sets the add-on slider inline (RVA 0x1387330)
-        Interceptor.attach(Process.getModuleByName("GameAssembly.dll").base.add(0x1387330), {
+        // AtbGaugePresenter.<>c__DisplayClass0_0.<Setup>b__0 sets the add-on slider inline
+        Interceptor.attach(gameFn(I, "Command.Battle.AtbGaugePresenter/<>c__DisplayClass0_0", "<Setup>b__0"), {
           onEnter: function (args) { this.d = args[0]; },
           onLeave: function () {
             if (!enabled()) return;
@@ -218,3 +228,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x1387330  Command.Battle.AtbGaugePresenter.<>c__DisplayClass0_0.<Setup>b__0(Single)
+//   fields  AddAtbGaugePresenter: +0x60 _atbGaugeSlider;  AtbGaugePresenter: +0xA0 _addAtbGaugePresenter

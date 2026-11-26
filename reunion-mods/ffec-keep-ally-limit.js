@@ -12,6 +12,19 @@
 // command still applies it when the caster's action ends. 5 bytes (the call's target). Game 4.0.0 bytes are checked
 // first; back to the original bytes when the hosts file points at Square. Logged to ffec-gadget.log as [keep-ally-limit].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var LG = GD + "\\ffec-gadget.log";
   function slog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [keep-ally-limit] " + s + "\n"); f.close(); } catch (e) {} }
@@ -28,8 +41,9 @@
   // mod shipped ("unable to find module 'GameAssembly.dll'", 0 installs). start() now runs once the game's code is up.
   function start() {
     try {
-      var base = Process.getModuleByName("GameAssembly.dll").base;
-      var SITE = base.add(0x117E8AC), RESERVE = base.add(0x1275610), CHARGE = base.add(0x1275540);
+      var SM = "Command.Battle.SpecialSkillModel";
+      var SITE = gameFn(I, "Command.Battle.SpecialGaugeChangeCommandEntity", "OnStart").add(0x2AC);
+      var RESERVE = gameFn(I, SM, "AddReserveChargeRate", ["System.Single"]), CHARGE = gameFn(I, SM, "AddChargeRate");
       var OLD = call(SITE, RESERVE), NEW = call(SITE, CHARGE);
       // around the call: test rcx,rcx ; je ; xor r8d,r8d ; movaps xmm1,xmm6 | comiss xmm11,xmm6 ; ja
       var BEFORE = [0x10, 0x48, 0x85, 0xc9, 0x0f, 0x84, 0x08, 0x01, 0x00, 0x00, 0x45, 0x33, 0xc0, 0x0f, 0x28, 0xce];
@@ -60,5 +74,9 @@
   }
   var I = globalThis.Il2Cpp;
   if (I) I.perform(start);
-  else { var w = setInterval(function () { if (Process.findModuleByName("GameAssembly.dll")) { clearInterval(w); start(); } }, 250); }
+  else slog("NOT installed: no Il2Cpp bridge");
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x117E8AC  inside +0x2AC of Command.Battle.SpecialGaugeChangeCommandEntity.OnStart()
+//   0x1275610  Command.Battle.SpecialSkillModel.AddReserveChargeRate(Single)
+//   0x1275540  Command.Battle.SpecialSkillModel.AddChargeRate(Single)

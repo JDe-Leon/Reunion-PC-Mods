@@ -11,6 +11,27 @@
 // tester storymove2 (Downloads/bonustabs/areamap.py, run on the droplet). A card area added later (a new event moved onto
 // a card) has no entry: its fights show no tab until the table is rebuilt with that script. Logged as [bonustabs].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
+  // a class by name (first assembly that has it), for field offsets
+  function gameClass(I, cls) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    return k;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var LG = GD + "\\ffec-gadget.log";
   function blog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [bonustabs] " + s + "\n"); f.close(); } catch (e) {} }
@@ -25,15 +46,23 @@
       // WeaponIndexScreenPresenter.SetupWeaponListModels (the Weapon list's event-bonus markers). Only the first two are
       // emptied now, by return address (both lambdas' code, 0x1E8C340-0x1E8C7A0, checked against the bridge first); if the
       // addresses don't match, every caller is emptied as before.
-      var GA = Process.getModuleByName("GameAssembly.dll").base, homeLo = GA.add(0x1E8C340), homeHi = GA.add(0x1E8C7A0), homeOnly = false;
+      // the two Home Party button lambdas by name; their code ranges come from Windows' unwind table
+      var homeR = [], homeOnly = false;
       try {
-        var hc = I.domain.assembly("Assembly-CSharp").image.class("Command.OutGame.Home.HomeContentParty").nested("<>c");
-        homeOnly = hc.method("<SetEvent>b__11_0", 1).virtualAddress.equals(homeLo) && hc.method("<SetEvent>b__11_1", 1).virtualAddress.equals(GA.add(0x1E8C570));
+        var look = new NativeFunction(Process.getModuleByName("ntdll.dll").getExportByName("RtlLookupFunctionEntry"), "pointer", ["uint64", "pointer", "pointer"]);
+        homeR = ["<SetEvent>b__11_0", "<SetEvent>b__11_1"].map(function (n) {
+          var fa = gameFn(I, "Command.OutGame.Home.HomeContentParty/<>c", n), ib = Memory.alloc(8), rf = look(uint64(fa.toString()), ib, NULL);
+          if (rf.isNull()) throw new Error("no unwind entry for " + n);
+          var b = ib.readPointer(), lo = b.add(rf.readU32()), hi = b.add(rf.add(4).readU32());
+          if (!lo.equals(fa)) throw new Error(n + " does not start its unwind range");
+          return [lo, hi];
+        });
+        homeOnly = true;
       } catch (e) { blog("Home Party lambdas not found (" + e + ")"); }
-      blog(homeOnly ? "bonus list emptied for the Home Party button only (Weapon list keeps its markers)" : "Home Party lambdas not at 4.0.0 addresses: every caller emptied");
+      blog(homeOnly ? "bonus list emptied for the Home Party button only (Weapon list keeps its markers)" : "every caller emptied");
       Interceptor.attach(mth.virtualAddress, {
         onLeave: function (ret) {
-          if (homeOnly) { var ra = this.returnAddress; if (ra.compare(homeLo) < 0 || ra.compare(homeHi) >= 0) return; }
+          if (homeOnly) { var ra = this.returnAddress; if (!homeR.some(function (r) { return ra.compare(r[0]) >= 0 && ra.compare(r[1]) < 0; })) return; }
           var n = -1;
           try { if (!ret.isNull()) n = ret.add(0x18).readS32(); } catch (e) {}   // Il2CppArray max_length @0x18
           ret.replace(ptr(0));
@@ -58,7 +87,9 @@
       function restore(p, id, why) { try { new I.Object(p).field("_battleEventBaseId").value = int64(id); if (seen < 40) blog("event id back to card " + id + " (" + why + ")"); } catch (e) { blog("restore failed: " + e); } }
       function fld(o, names) { for (var i = 0; i < names.length; i++) { var f = o.class.tryField(names[i]); if (f) return o.field(names[i]).value; } return null; }
       function call(o, names) { for (var i = 0; i < names.length; i++) { var m = o.class.tryMethod(names[i]); if (m) return m.bind(o).invoke(); } throw new Error("no " + names[0] + " on " + o.class.name); }
-      Interceptor.attach(Process.getModuleByName("GameAssembly.dll").base.add(0x42A7160), {
+      // a method of a generic class: its shared (System.Object) instance holds the code every caller runs
+      var EBB = gameClass(I, "Command.OutGame.Party.PartySelectScreenPresenterBase`1").inflate(I.corlib.class("System.Object")).method("ExistsBattleEventBonus").virtualAddress;
+      Interceptor.attach(EBB, {
         onEnter: function (a) {
           this.p = a[0];
           if (a[0].isNull()) return;
@@ -91,7 +122,12 @@
       Interceptor.attach(I.domain.assembly("Assembly-CSharp").image.class("Command.OutGame.Party.PartySelect").method("SetEventBaseIds", 2).virtualAddress, {
         onLeave: function () { if (pending) { var q = pending; pending = null; restore(q.p, q.id, "tab added"); } }
       });
-      blog("party-screen hook at 0x42A7160, " + Object.keys(AREA_EVENT).length + " card areas mapped");
+      blog("party-screen hook at " + EBB + ", " + Object.keys(AREA_EVENT).length + " card areas mapped");
     } catch (e) { blog("NOT installed: " + e); }
   });
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x1E8C340  Command.OutGame.Home.HomeContentParty.<>c.<SetEvent>b__11_0(SingleTapButton)
+//   0x1E8C7A0  end of the address range that starts just before it in this file (not called)
+//   0x1E8C570  Command.OutGame.Home.HomeContentParty.<>c.<SetEvent>b__11_1(SingleTapButton)
+//   0x42A7160  Command.OutGame.Party.PartySelectScreenPresenterBase`1[System.Object].ExistsBattleEventBonus()

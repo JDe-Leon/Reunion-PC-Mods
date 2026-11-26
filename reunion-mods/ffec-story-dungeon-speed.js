@@ -8,6 +8,27 @@
 // Another / Chocobo dungeons are left to the game. Off by default. Addresses from the il2cpp dump of this build (4.0.0);
 // the code bytes are checked before hooking. Logged to ffec-gadget.log.
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
+  // a class by name (first assembly that has it), for field offsets
+  function gameClass(I, cls) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    return k;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function dlog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [story-dungeon-speed] " + s + "\n"); f.close(); } catch (e) {} }
@@ -25,14 +46,16 @@
     catch (e) { ours = false; }
     return ours;
   }
-  var RVA = 0xFC1920, OFF_TYPE = 0xD4, OFF_IGNORE = 0x88, OFF_RP_VALUE = 0x10;   // _DungeonType, _ignoreChangeMoveSpeed, BoolReactiveProperty value
+  var OFF_TYPE, OFF_IGNORE, OFF_RP_VALUE = 0x10;   // DungeonType, _ignoreChangeMoveSpeed (both read by name at startup), BoolReactiveProperty value
   var SIG = [[0x25, [0x8b, 0x8b, 0xd4, 0x00, 0x00, 0x00, 0x33, 0xd2, 0xe8]], [0x3e, [0x48, 0x8b, 0x83, 0x88, 0x00, 0x00, 0x00]]];
   var NAMES = { "1": "story", "-2": "event story", "-3": "character story" };
   var installed = false;
-  function install(m) {
+  function install() {
     if (installed) return; installed = true;
     try {
-      var f = m.base.add(RVA);
+      var m = Process.getModuleByName("GameAssembly.dll"), DSN = "Command.Dungeon.DungeonSystem", DS = gameClass(I, DSN);
+      OFF_TYPE = DS.field("<DungeonType>k__BackingField").offset; OFF_IGNORE = DS.field("_ignoreChangeMoveSpeed").offset;
+      var f = gameFn(I, DSN, "EnableChangeMoveSpeed");
       SIG.forEach(function (s) {
         var got = new Uint8Array(f.add(s[0]).readByteArray(s[1].length));
         for (var i = 0; i < s[1].length; i++) if (got[i] !== s[1][i]) throw new Error("EnableChangeMoveSpeed code differs at +0x" + s[0].toString(16) + " - not game 4.0.0");
@@ -49,10 +72,10 @@
       // player has the controls: InputController.get_CharacterControlEnable() (RVA 0x100F070 = system layer &&
       // script layer; scripts switch the script layer off for a scene). Its last answer is kept, and used only while
       // fresh - the game asks it every frame the controls are live, and whenever a layer changes.
-      var CTL_RVA = 0x100F070, CTL_SIG = [0x25, [0x48, 0x8b, 0x8b, 0x88, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc9]];
+      var CTL_SIG = [0x25, [0x48, 0x8b, 0x8b, 0x88, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc9]];
       var ctl = false, ctlAt = 0, ctlOk = false;
       try {
-        var cf = m.base.add(CTL_RVA);
+        var cf = gameFn(I, "Command.Dungeon.InputController", "get_CharacterControlEnable");
         var cg = new Uint8Array(cf.add(CTL_SIG[0]).readByteArray(CTL_SIG[1].length));
         for (var ci = 0; ci < CTL_SIG[1].length; ci++) if (cg[ci] !== CTL_SIG[1][ci]) throw new Error("get_CharacterControlEnable code differs - not game 4.0.0");
         var ctlCalls = 0, ctlLogs = 0;
@@ -98,10 +121,10 @@
         var objClass = api("il2cpp_object_get_class", "pointer", ["pointer"]), elemClass = api("il2cpp_class_get_element_class", "pointer", ["pointer"]);
         var arrNew = api("il2cpp_array_new", "pointer", ["pointer", "uint64"]), arrLen = api("il2cpp_array_length", "uint32", ["pointer"]);
         var wbar = api("il2cpp_gc_wbarrier_set_field", "void", ["pointer", "pointer", "pointer"]);
-        var so = m.base.add(0x18742C0), SO_SIG = [0x80, 0x3d, 0x9e, 0xf4, 0xbb, 0x06, 0x00, 0x49, 0x8b, 0xe9, 0x41, 0x8b, 0xf0, 0x48, 0x8b, 0xda];
+        var so = gameFn(I, "Command.OutGame.Option.OptionModalPresenter", "SetupOption"), SO_SIG = [0x80, 0x3d, 0x9e, 0xf4, 0xbb, 0x06, 0x00, 0x49, 0x8b, 0xe9, 0x41, 0x8b, 0xf0, 0x48, 0x8b, 0xda];
         var got = new Uint8Array(so.add(0x14).readByteArray(SO_SIG.length));
         for (var k = 0; k < SO_SIG.length; k++) if (got[k] !== SO_SIG[k]) throw new Error("SetupOption code differs - not game 4.0.0");
-        var OFF_TYPES = 0x28, ARR_DATA = 0x20, TAB_DUNGEON = 16;   // OptionSet.optionContentTypes; il2cpp array elements
+        var OFF_TYPES = gameClass(I, "Command.OutGame.Option.OptionModalPresenter/OptionSet").field("optionContentTypes").offset, ARR_DATA = 0x20, TAB_DUNGEON = 16;   // OptionSet.optionContentTypes; il2cpp array elements
         Interceptor.attach(so, { onEnter: function (a) {
           var ot = a[2].toInt32();
           if ((ot !== 20 && ot !== 23) || Date.now() - lastStoryAt > 5000 || !enabled() || !ourServer()) return;
@@ -124,7 +147,12 @@
       dlog("ready (on=" + enabled() + ", our server=" + ourServer() + ")");
     } catch (e) { dlog("NOT installed: " + e); }
   }
-  var ga = Process.findModuleByName("GameAssembly.dll");
-  if (ga) install(ga);
-  else Process.attachModuleObserver({ onAdded: function (m) { if (m.name.toLowerCase() === "gameassembly.dll") install(m); } });
+  var I = globalThis.Il2Cpp;
+  if (I) I.perform(install);
+  else dlog("NOT installed: no Il2Cpp bridge");
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xFC1920  Command.Dungeon.DungeonSystem.EnableChangeMoveSpeed()
+//   0x100F070  Command.Dungeon.InputController.get_CharacterControlEnable()
+//   0x18742C0  Command.OutGame.Option.OptionModalPresenter.SetupOption(OptionModalPresenter+OptionSet, OptionType, OptionModalPresenter+IOptionModalSetupParameter)
+//   fields  DungeonSystem: +0xD4 <DungeonType>;  OptionModalPresenter.OptionSet: +0x28 optionContentTypes

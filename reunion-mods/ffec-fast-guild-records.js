@@ -5,6 +5,19 @@
 // layout controller in them is marked once, so the layout still updates. A safety timer puts the byte back if the switch
 // never returns. Any server. Off with "guildtabs": false in ffec-features.json.
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function glog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [fast-guild-records] " + s + "\n"); f.close(); } catch (e) {} }
@@ -14,13 +27,13 @@
     try { on = JSON.parse(File.readAllText(FF).replace(/^\uFEFF/, "")).guildtabs !== false; } catch (e) { on = true; }
     return on;
   }
-  var RVA_SWITCH = 0xBD4C80, RVA_MARK = 0x6380A00, SW0 = [0x40, 0x57, 0x48, 0x83, 0xEC, 0x20], MK0 = [0x41, 0x54, 0x48, 0x83, 0xEC, 0x30];
+  var SW0 = [0x40, 0x57, 0x48, 0x83, 0xEC, 0x20], MK0 = [0x41, 0x54, 0x48, 0x83, 0xEC, 0x30];
   function install() {
     var I = globalThis.Il2Cpp;
     if (!I) { glog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll"), SW = ga.base.add(RVA_SWITCH), MK = ga.base.add(RVA_MARK);
+        var SW = gameFn(I, "Command.OutGame.Guild.GuildAchieveSingleContent", "<SetEvent>b__5_0"), MK = gameFn(I, "UnityEngine.UI.LayoutRebuilder", "MarkLayoutForRebuild");
         var same = function (p, want) { var b = new Uint8Array(p.readByteArray(want.length)); for (var i = 0; i < want.length; i++) if (b[i] !== want[i]) return false; return true; };
         if (!same(SW, SW0) || !same(MK, MK0)) { glog("NOT installed: game code is not the 4.0.0 bytes this was written for"); return; }
         var mark = new NativeFunction(MK, "void", ["pointer", "pointer"]);
@@ -56,3 +69,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xBD4C80  Command.OutGame.Guild.GuildAchieveSingleContent.<SetEvent>b__5_0(ToggleButton)
+//   0x6380A00  [UnityEngine.UI] UnityEngine.UI.LayoutRebuilder.MarkLayoutForRebuild(RectTransform)

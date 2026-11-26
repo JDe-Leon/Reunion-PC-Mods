@@ -7,6 +7,16 @@
 // until the window reports IsClosed, bounded. Any server. Only with "tutorialskip": true in ffec-features.json (the
 // launcher's General option). Logged to ffec-gadget.log as [close-tutorials].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function tlog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [close-tutorials] " + s + "\n"); f.close(); } catch (e) {} }
@@ -17,8 +27,7 @@
     if (!I) { tlog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll");
-        var press = new NativeFunction(ga.base.add(0xD9BF50), "void", ["pointer", "pointer", "pointer"]);
+        var press = new NativeFunction(gameFn(I, "Command.UI.SingleTapButton", "<RegisterSteamKey>b__233_0"), "void", ["pointer", "pointer", "pointer"]);
         var active = function (b) { try { return !!b.method("get_gameObject").invoke().method("get_activeInHierarchy").invoke(); } catch (e) { return false; } };
         var step = function (p, n, pages) {
           setTimeout(function () {
@@ -36,7 +45,7 @@
             }, "main");
           }, n === 0 ? FIRST_MS : STEP_MS);
         };
-        Interceptor.attach(ga.base.add(0x17967D0), {
+        Interceptor.attach(gameFn(I, "Command.OutGame.ImageTutorialModalPresenter", "ModalWillOpen"), {
           onEnter: function (a) { this.self = a[0]; },
           onLeave: function () {
             if (this.self.isNull() || !enabled()) return;
@@ -54,3 +63,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xD9BF50  Command.UI.SingleTapButton.<RegisterSteamKey>b__233_0(InputAction+CallbackContext)
+//   0x17967D0  Command.OutGame.ImageTutorialModalPresenter.ModalWillOpen()

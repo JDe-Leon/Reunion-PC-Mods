@@ -9,6 +9,19 @@
 // pass digitsCount 3 to NumericStepper.Setup (`mov dword [rsp+0x40],3` at GA+0x1B25020 and GA+0x1B2537C); now 4. Only while the game points at our server; original bytes back otherwise. Off with
 // "exchangemax": false in ffec-features.json. Logged to ffec-gadget.log as [exchange-9999].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function xlog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [exchange-9999] " + s + "\n"); f.close(); } catch (e) {} }
@@ -28,14 +41,16 @@
   }
   // [rva, opcode bytes before the imm32, old imm, new imm]
   var M999 = [0xE7, 0x03, 0x00, 0x00], M9999 = [0x0F, 0x27, 0x00, 0x00], D3 = [0x03, 0x00, 0x00, 0x00], D4 = [0x04, 0x00, 0x00, 0x00];
-  var SITES = [[0x1B24F75, [0xBB], M999, M9999], [0x1B24FC2, [0xBA], M999, M9999],     // SetupNumericStepper: mov ebx / edx, 999
-               [0x1B252D1, [0xBD], M999, M9999], [0x1B2531E, [0xBA], M999, M9999],     // Setup: mov ebp / edx, 999
-               [0x1B25020, [0xC7, 0x44, 0x24, 0x40], D3, D4], [0x1B2537C, [0xC7, 0x44, 0x24, 0x40], D3, D4]];  // digitsCount 3 -> 4
+  // [method of ShopCheckExchangeModalPresenter, offset inside it], opcode, old immediate, new immediate
+  var EX = "Command.OutGame.Shop.ShopCheckExchangeModalPresenter";
+  var SITES = [[["SetupNumericStepper", 0x75], [0xBB], M999, M9999], [["SetupNumericStepper", 0xC2], [0xBA], M999, M9999],   // mov ebx / edx, 999
+               [["Setup", 0x231], [0xBD], M999, M9999], [["Setup", 0x27E], [0xBA], M999, M9999],                             // mov ebp / edx, 999
+               [["SetupNumericStepper", 0x120], [0xC7, 0x44, 0x24, 0x40], D3, D4], [["Setup", 0x2DC], [0xC7, 0x44, 0x24, 0x40], D3, D4]];  // digitsCount 3 -> 4
   var installed = false;
-  function install(m) {
+  function install() {
     if (installed) return; installed = true;
     try {
-      var at = SITES.map(function (s) { return m.base.add(s[0]); });
+      var at = SITES.map(function (s) { return gameFn(I, EX, s[0][0]).add(s[0][1]); });
       var read = function (p, n) { return Array.from(new Uint8Array(p.readByteArray(n))); };
       var eq = function (a, op, imm) { return op.concat(imm).every(function (x, i) { return a[i] === x; }); };
       var patched = null;
@@ -56,7 +71,14 @@
       xlog("ready (on=" + enabled() + ", our server=" + ourServer() + ")");
     } catch (e) { xlog("NOT installed: " + e); }
   }
-  var ga = Process.findModuleByName("GameAssembly.dll");
-  if (ga) install(ga);
-  else Process.attachModuleObserver({ onAdded: function (m) { if (m.name.toLowerCase() === "gameassembly.dll") install(m); } });
+  var I = globalThis.Il2Cpp;
+  if (I) I.perform(install);
+  else xlog("NOT installed: no Il2Cpp bridge");
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x1B24F75  inside +0x75 of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.SetupNumericStepper(IShopItemInfo, Boolean)
+//   0x1B24FC2  inside +0xC2 of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.SetupNumericStepper(IShopItemInfo, Boolean)
+//   0x1B252D1  inside +0x231 of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.Setup(ShopProductParameter)
+//   0x1B2531E  inside +0x27E of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.Setup(ShopProductParameter)
+//   0x1B25020  inside +0x120 of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.SetupNumericStepper(IShopItemInfo, Boolean)
+//   0x1B2537C  inside +0x2DC of Command.OutGame.Shop.ShopCheckExchangeModalPresenter.Setup(ShopProductParameter)

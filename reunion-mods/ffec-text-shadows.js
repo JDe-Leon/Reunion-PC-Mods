@@ -7,6 +7,16 @@
 // (these materials default it to WHITE) + offsets below. Game 4.0.0 RVAs (il2cpp dump). Our server only.
 // Off with "exshadow": false in ffec-features.json. Logged to ffec-gadget.log as [text-shadows].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function slog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [text-shadows] " + s + "\n"); f.close(); } catch (e) {} }
@@ -32,11 +42,10 @@
   var HIDE_LABELS = ["Season Pass", "Refund"];
   var fails = 0, logged = {}, shopLogs = 0;
   function once(k, s) { if (!logged[k]) { logged[k] = 1; slog(s); } }
-  function install(m) {
+  function install() {
     var I = globalThis.Il2Cpp;
     if (!I) { slog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
-      m = m || Process.getModuleByName("GameAssembly.dll");   // loaded by the time perform runs
       try {
         var tmpType = I.domain.assembly("Unity.TextMeshPro").image.class("TMPro.TextMeshProUGUI").type.object;
         var core = I.domain.assembly("UnityEngine.CoreModule").image;
@@ -151,7 +160,7 @@
           return names;
         }
         // Exchange tiles
-        Interceptor.attach(m.base.add(0xD36290), {
+        Interceptor.attach(gameFn(I, "Command.UI.ShopGroupClusterPanel", "CreateAndSetShopGroupButtonAsync"), {
           onEnter: function (a) { this.btn = a[3]; },
           onLeave: function () {
             if (!enabled() || !ourServer() || this.btn.isNull()) return;
@@ -164,7 +173,7 @@
         });
         // 14:20: product cards (Memory Pack titles etc.) are filled later by ShopProductCellBase.ApplyModel (RVA 0x1B5AB00,
         // every cell, also on scroll reuse); the window hooks never saw them. Their Square-styled texts get tightened here.
-        Interceptor.attach(m.base.add(0x1B5AB00), {
+        Interceptor.attach(gameFn(I, "Command.OutGame.Shop.ShopProductCellBase", "ApplyModel"), {
           onEnter: function (a) { this.self = a[0]; },
           onLeave: function () {
             if (!enabled() || !ourServer() || this.self.isNull()) return;
@@ -177,7 +186,7 @@
         // window hooks ran. Crispen the shop product texts right after that. 10-03 16:30 perf: this fires for every styled
         // text in the game, so whether a text sits under a shop_product is worked out once per text and remembered.
         var styleLogs = 0, prod = {}, nProd = 0;
-        Interceptor.attach(m.base.add(0xCE30F0), {
+        Interceptor.attach(gameFn(I, "Command.UI.TextMeshProTextStyle", "ApplyTextStyle"), {
           onEnter: function (a) { this.t = a[3]; },
           onLeave: function () {
             if (this.t.isNull() || !enabled() || !ourServer()) return;
@@ -205,12 +214,12 @@
             try { var n = shadeUnder(new I.Object(this.self), what, true); if (shopLogs++ < 30) slog(what + ": " + n + " texts seen, " + skipped + " already-outlined skipped (" + crisped + " tightened) so far"); }
             catch (e) { if (fails++ < 8) slog(what + " failed: " + e); }
           } }; };
-        Interceptor.attach(m.base.add(0x1B2ACE0), shopHook("shop window"));
-        Interceptor.attach(m.base.add(0x1B2A520), shopHook("shop tab change"));
-        Interceptor.attach(m.base.add(0x1B2B080), shopHook("shop SetEvent"));     // 13:16: exchange side tabs were missed
-        Interceptor.attach(m.base.add(0x1B2B640), shopHook("shop content setup"));
+        Interceptor.attach(gameFn(I, "Command.OutGame.Shop.ShopModalPresenter", "ModalDidOpen"), shopHook("shop window"));
+        Interceptor.attach(gameFn(I, "Command.OutGame.Shop.ShopModalPresenter", "ChangeContent"), shopHook("shop tab change"));
+        Interceptor.attach(gameFn(I, "Command.OutGame.Shop.ShopModalPresenter", "SetEvent"), shopHook("shop SetEvent"));     // 13:16: exchange side tabs were missed
+        Interceptor.attach(gameFn(I, "Command.OutGame.Shop.ShopModalPresenter", "SetupSingleContentOnce"), shopHook("shop content setup"));
         // Menu window
-        Interceptor.attach(m.base.add(0x176B410), {
+        Interceptor.attach(gameFn(I, "Command.OutGame.GlobalMenuModalPresenter", "ModalWillOpen"), {
           onEnter: function (a) { this.self = a[0]; },
           onLeave: function () {
             if (!enabled() || !ourServer()) return;
@@ -248,5 +257,14 @@
   // module-observer callback, the only block that did; 2 of ~10 launches since then (17:07, 17:46 UTC) never reached
   // "perform: il2cpp ready" and the whole il2cpp side of the mod (solocards, LB skip, shadows, gcskip) stayed off.
   // DO NOT put the observer start back: modder_checks.py (run by modder_publish.py) refuses a release that does.
-  install(null);
+  install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xD36290  Command.UI.ShopGroupClusterPanel.CreateAndSetShopGroupButtonAsync(CancellationToken, ShopTopButton, IShopGroupInfo)
+//   0x1B5AB00  Command.OutGame.Shop.ShopProductCellBase.ApplyModel(ShopProductCellModelBase)
+//   0xCE30F0  Command.UI.TextMeshProTextStyle.ApplyTextStyle(TextMeshProTextStyleConfigStyle, TextMeshProFontSizeType, TMP_FontAsset, TMP_Text)
+//   0x1B2ACE0  Command.OutGame.Shop.ShopModalPresenter.ModalDidOpen()
+//   0x1B2A520  Command.OutGame.Shop.ShopModalPresenter.ChangeContent(Int64)
+//   0x1B2B080  Command.OutGame.Shop.ShopModalPresenter.SetEvent()
+//   0x1B2B640  Command.OutGame.Shop.ShopModalPresenter.SetupSingleContentOnce(ShopSingleContent, IShopInfo)
+//   0x176B410  Command.OutGame.GlobalMenuModalPresenter.ModalWillOpen()

@@ -7,6 +7,16 @@
 // (v1 armed on ConfirmationRetryAsync, GA+0xF5BE20, which never fired in a lost story battle on 10-04.)
 // "storyretry" in ffec-features.json: "retry" | "quit" | anything else = ask as usual. Logged as [story-retry].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function tlog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [story-retry] " + s + "\n"); f.close(); } catch (e) {} }
@@ -17,8 +27,7 @@
     if (!I) { tlog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll");
-        var press = new NativeFunction(ga.base.add(0xD9BF50), "void", ["pointer", "pointer", "pointer"]);
+        var press = new NativeFunction(gameFn(I, "Command.UI.SingleTapButton", "<RegisterSteamKey>b__233_0"), "void", ["pointer", "pointer", "pointer"]);
         var step = function (p, what, n) {
           setTimeout(function () {
             I.perform(function () {
@@ -36,8 +45,8 @@
           }, n === 0 ? FIRST_MS : STEP_MS);
         };
         // armed by a story dungeon's game over (main story, character story, event story); other dungeon types never arm
-        [[0xF4FB00, "story"], [0xF2C940, "character story"], [0xF30480, "event story"]].forEach(function (h) {
-          Interceptor.attach(ga.base.add(h[0]), { onEnter: function () { if (choice()) { armedAt = Date.now(); armedBy = h[1]; tlog(h[1] + " game over - armed"); } } });
+        [["Command.Dungeon.DungeonTypeStoryBehaviour", "story"], ["Command.Dungeon.DungeonTypeCharacterStoryBehaviour", "character story"], ["Command.Dungeon.DungeonTypeEventStoryBehaviour", "event story"]].forEach(function (h) {
+          Interceptor.attach(gameFn(I, h[0], "GameOverAsync"), { onEnter: function () { if (choice()) { armedAt = Date.now(); armedBy = h[1]; tlog(h[1] + " game over - armed"); } } });
         });
         // the box itself: the next two-button SimpleModalPresenter set up after that game over
         var onSetup = function (a) {
@@ -52,12 +61,21 @@
             step(p, c === "retry" ? "Retry" : "Quit", 0);
           } catch (e) { if (fails++ < 8) tlog("box hook failed: " + e); }
         };
-        Interceptor.attach(ga.base.add(0xCB9DE0), { onEnter: onSetup });   // Setup(title, description, positive, negative)
-        Interceptor.attach(ga.base.add(0xCB98F0), { onEnter: onSetup });   // SetupWithSubDescription(title, description, sub, positive, negative)
-        Interceptor.attach(ga.base.add(0xCB9B40), { onEnter: onSetup });   // SetupWithUpdateColor(title, description, positive, negative)
+        var SMP = "Command.UI.SimpleModalPresenter", S4 = ["System.String", "System.String", "System.String", "System.String"];
+        Interceptor.attach(gameFn(I, SMP, "Setup", S4), { onEnter: onSetup });   // Setup(title, description, positive, negative)
+        Interceptor.attach(gameFn(I, SMP, "SetupWithSubDescription", S4.concat(["System.String"])), { onEnter: onSetup });   // SetupWithSubDescription(title, description, sub, positive, negative)
+        Interceptor.attach(gameFn(I, SMP, "SetupWithUpdateColor"), { onEnter: onSetup });   // SetupWithUpdateColor(title, description, positive, negative)
         tlog("ready");
       } catch (e) { tlog("NOT installed: " + e); }
     });
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xD9BF50  Command.UI.SingleTapButton.<RegisterSteamKey>b__233_0(InputAction+CallbackContext)
+//   0xF4FB00  Command.Dungeon.DungeonTypeStoryBehaviour.GameOverAsync(CancellationToken, BattleResultType, HUD, String)
+//   0xF2C940  Command.Dungeon.DungeonTypeCharacterStoryBehaviour.GameOverAsync(CancellationToken, BattleResultType, HUD, String)
+//   0xF30480  Command.Dungeon.DungeonTypeEventStoryBehaviour.GameOverAsync(CancellationToken, BattleResultType, HUD, String)
+//   0xCB9DE0  Command.UI.SimpleModalPresenter.Setup(String, String, String, String)
+//   0xCB98F0  Command.UI.SimpleModalPresenter.SetupWithSubDescription(String, String, String, String, String)
+//   0xCB9B40  Command.UI.SimpleModalPresenter.SetupWithUpdateColor(String, String, String, String)

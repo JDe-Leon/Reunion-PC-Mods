@@ -10,6 +10,16 @@
 // TABS = patch_universal_mako's report "own" (each tab's gems, in its listing order) on main's data. Only while the game
 // points at our server. Off with "makoheader": false in ffec-features.json. Logged to ffec-gadget.log as [mako-gem-header].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function mlog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [mako-gem-header] " + s + "\n"); f.close(); } catch (e) {} }
@@ -27,8 +37,7 @@
     catch (e) { ours = false; }
     return ours;
   }
-  var UNIVERSAL = 1000013, UW_TAB = 235124, SWAP_TAB = 235125, SHOP_ID = 0x78;
-  var RVA_REFRESH = 0x1B702E0, RVA_PRED = 0x1B86330;
+  var UNIVERSAL = 1000013, UW_TAB = 235124, SWAP_TAB = 235125;
   var TABS = {"235001":[1001047,1001054],"235002":[1002036,1002044],"235003":[1003040,1003051],"235004":[1004036,1004044],
     "235005":[1005041,1005045],"235006":[1006032,1006043],"235007":[1007032,1007037],"235008":[1008025,1008029],"235009":[1009025],
     "235020":[1020028,1020041],"235049":[1049027,1049042],"235050":[1050027],"235051":[1051029],"235052":[1052032,1052036],
@@ -40,12 +49,10 @@
     if (!I) { mlog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll");
-        var smc = I.domain.assembly("Assembly-CSharp").image.class("Command.OutGame.Shop.ShopMultipleContent");
-        var refresh = smc.method("RefreshCurrentShop").virtualAddress;
-        var c = smc.nestedClasses.filter(function (k) { return k.name === "<>c"; })[0];
-        var pred = c && c.method("<RefreshCurrentShop>b__13_0").virtualAddress;
-        if (!refresh.equals(ga.base.add(RVA_REFRESH)) || !pred || !pred.equals(ga.base.add(RVA_PRED))) { mlog("NOT installed: game code is not 4.0.0"); return; }
+        var SMC = "Command.OutGame.Shop.ShopMultipleContent";
+        var refresh = gameFn(I, SMC, "RefreshCurrentShop");
+        var pred = gameFn(I, SMC + "/<>c", "<RefreshCurrentShop>b__13_0");
+        var SHOP_ID = I.domain.assembly("Assembly-CSharp").image.class(SMC).field("_shopId").offset;
         var cur = [], fails = 0;
         function itemId(x) {      // EventWork.EventDisplayItemStore.ItemId (public; the class behind IEventDisplayItemInfo)
           return Number(new I.Object(x).method("get_ItemId").invoke().toString());
@@ -72,3 +79,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x1B702E0  Command.OutGame.Shop.ShopMultipleContent.RefreshCurrentShop(Boolean, Int32, Int32)
+//   0x1B86330  Command.OutGame.Shop.ShopMultipleContent.<>c.<RefreshCurrentShop>b__13_0(IEventDisplayItemInfo)

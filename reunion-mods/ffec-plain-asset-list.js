@@ -7,6 +7,16 @@
 // the key is held back for the length of Save, so the game itself writes mode 0. Every other secure file is untouched.
 // Any server (the launcher sets a mode-0 copy aside before a start on Square's). On unless "plainlist": false in ffec-features.json.
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function flog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [plain-asset-list] " + s + "\n"); f.close(); } catch (e) {} }
@@ -16,18 +26,17 @@
     try { on = JSON.parse(File.readAllText(FF).replace(/^﻿/, "")).plainlist !== false; } catch (e) { on = true; }
     return on;
   }
-  var RVA_SAVE = 0x574A5C0, OFF_PATH = 0x10, OFF_CRYPT = 0x18, LIST = /[\\\/]octocacheevai$/i;
+  var OFF_PATH = 0, OFF_CRYPT = 0, LIST = /[\\\/]octocacheevai$/i;
   function install() {
     var I = globalThis.Il2Cpp;
     if (!I) { flog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var ga = Process.getModuleByName("GameAssembly.dll");
         var C = I.domain.assembly("Octo").image.class("Octo.Data.SecureFile"), save = C.method("Save", 1);
-        // refuse on any other game build: the method must be where 4.0.0 has it, and the two fields where we write
-        if (!save.virtualAddress.equals(ga.base.add(RVA_SAVE))) { flog("NOT installed: SecureFile.Save at " + save.virtualAddress.sub(ga.base) + ", expected 0x574a5c0 - not game 4.0.0"); return; }
+        // method and both fields found by name, so a new game build moves nothing
         var fp = C.tryField("<Path>k__BackingField") || C.tryField("_Path_k__BackingField"), fc = C.tryField("_crypt");
-        if (!fp || !fc || fc.offset !== OFF_CRYPT || fp.offset !== OFF_PATH) { flog("NOT installed: SecureFile field offsets moved"); return; }
+        if (!fp || !fc) { flog("NOT installed: SecureFile has no path/_crypt field"); return; }
+        OFF_PATH = fp.offset; OFF_CRYPT = fc.offset;
         var n = 0;
         Interceptor.attach(save.virtualAddress, {
           onEnter: function (a) {
@@ -54,3 +63,6 @@
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0x574A5C0  [Octo] Octo.Data.SecureFile.Save(Byte[])
+//   fields  Octo.Data.SecureFile: +0x10 <Path>, +0x18 _crypt

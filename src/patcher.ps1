@@ -3,9 +3,11 @@ param([string]$Mode = '')
 # with their switches in Reunion's in-game Mods menu:
 #  - Draw Intro Plus (ffec-draw-intro-plus.js), in place of Reunion's own drawoutfit / drawmatch / drawcast (Draws)
 #  - Party Copy / Paste with Reunion team codes (ffec-party-share.js) and the Home music box (ffec-home-music.js) (Menus)
+#  - Skip to the final stamp (ffec-stamp-sheet.js, 3.0), in place of Reunion's stampfast (Draws)
 #  - each mod file is added to the game folder's ffec-mods\ and to ffec-mods.txt (the list Reunion's core loads)
 #  - ffec-mods-tab.js (Reunion's Mods menu) gets their rows
-#  - ffec-features.json: Reunion's drawoutfit / drawmatch / drawcast are kept off (both mods on the same intro fight)
+#  - ffec-features.json: Reunion's drawoutfit / drawmatch / drawcast are kept off (both mods on the same intro fight), and
+#    its stampfast (the stamp sheet's speed, which ffec-stamp-sheet.js sets too)
 # Reunion rewrites the game's ffec-mods\ folder every time Play is pressed (and its updater replaces changed files), so
 # "Install" also adds a small background task that re-applies the patch within a second of Reunion rewriting those
 # files - before the game has started. Nothing in Reunion's own folder is changed. The patch is text-anchored, not a copy
@@ -22,7 +24,8 @@ $Mods = @(
     @{ name = 'ffec-draw-intro-plus.js'; js = (B64 '__JS_MOD__') },
     @{ name = 'ffec-party-share.js'; js = (B64 '__JS_PARTYSHARE__') },
     @{ name = 'ffec-home-music.js'; js = (B64 '__JS_HOMEMUSIC__') },
-    @{ name = 'ffec-coop-host-fix.js'; js = (B64 '__JS_COOPHOST__') }
+    @{ name = 'ffec-coop-host-fix.js'; js = (B64 '__JS_COOPHOST__') },
+    @{ name = 'ffec-stamp-sheet.js'; js = (B64 '__JS_STAMPSHEET__') }
 )
 $ModNames = @($Mods | ForEach-Object { $_.name })
 # 2.1: small text edits of Reunion's own mod files in the game folder (each undone by Remove). find must be in Reunion's
@@ -161,12 +164,12 @@ function Patch-Game([string]$g) {
         if ($i -lt 0 -or $t.IndexOf($e.find, $i + 1) -ge 0) { $warn += "$($e.file) changed shape - the $($e.tag) fix is not applied"; continue }
         Write-TextSafe $ep $t.Replace($e.find, $e.repl); $done += "$($e.tag) fix"
     }
-    # 5. Reunion's own draw intro switches off
+    # 5. Reunion's own draw intro switches off, and its stamp sheet speed-up (its row is replaced)
     $fp = Join-Path $g 'ffec-features.json'
     if (Test-Path -LiteralPath $fp) {
         $f = Read-Text $fp
-        $n = [regex]::Replace($f, '("(?:drawoutfit|drawmatch|drawcast)"\s*:\s*)true', '${1}false')
-        if ($n -ne $f) { Write-TextSafe $fp $n; $done += "Reunion's drawoutfit/drawmatch/drawcast off" }
+        $n = [regex]::Replace($f, '("(?:drawoutfit|drawmatch|drawcast|stampfast)"\s*:\s*)true', '${1}false')
+        if ($n -ne $f) { Write-TextSafe $fp $n; $done += "Reunion's drawoutfit/drawmatch/drawcast/stampfast off" }
     }
     return @{ done = $done; warn = $warn }
 }
@@ -264,7 +267,7 @@ function Install-Watcher {
     $trg = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
     $pri = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
-    Register-ScheduledTask -TaskName $TaskName -Action $act -Trigger $trg -Settings $set -Principal $pri -Description 'Keeps Nyx''s mods (Draw Intro Plus, Party Copy / Paste, Home music) in FF7EC Reunion''s PC mods after Reunion rewrites them (Reunion Nyx Mods Patch).' -Force | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $act -Trigger $trg -Settings $set -Principal $pri -Description 'Keeps Nyx''s mods (Draw Intro Plus, Stamp Sheet Skip, Party Copy / Paste, Home music) in FF7EC Reunion''s PC mods after Reunion rewrites them (Reunion Nyx Mods Patch).' -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
 }
 function Remove-Watcher {
@@ -307,7 +310,9 @@ Write-Host "  Reunion Nyx Mods Patch $Version"
 Write-Host '  Nyx''s mods in FF7EC Reunion (PC), with their switches in Reunion''s in-game Mods menu:'
 Write-Host '   - Draw Intro Plus (Draws): matching or random outfit + sword, the swordsman (Cloud, Zack, young'
 Write-Host '     Sephiroth, Sephiroth, Angeal, Glenn, Matt) and the giant variants, in place of Reunion''s draw intro rows'
-Write-Host '   - Party Copy / Paste with Reunion team codes, and the Home music box (Menus)'
+Write-Host '   - Draw Intro Plus Outfit + Sword: Matched, Random or Default (each swordsman''s default outfit and sword)'
+Write-Host '   - Skip to the final stamp (Draws): click while the stamp sheet plays, in place of Reunion''s Faster stamp sheet'
+Write-Host '   - Party Copy / Paste with Reunion team codes, and the Home music box (Menus > Menu Behaviour)'
 Write-Host '   - Fixes to Reunion''s own mods: the ATB gauge shows all bars (up to 14; Reunion stops at 10); co-op with this PC as host gives the guests their own characters and everyone''s damage'
 Write-Host ''
 Show-Status
@@ -342,6 +347,6 @@ switch ($Mode) {
         Remove-Watcher
         foreach ($g in @(Get-GameDirs)) { $d = Unpatch-Game $g; Say ("  $g - " + $(if ($d.Count) { $d -join ', ' } else { 'nothing to remove' })) }
         Write-Host ''
-        Write-Host '  Removed. Reunion''s own draw intro switches stay off; turn them on in the Reunion launcher if you want them back.'
+        Write-Host '  Removed. Reunion''s own draw intro switches and Faster stamp sheet stay off; turn them on in the Reunion launcher if you want them back.'
     }
 }

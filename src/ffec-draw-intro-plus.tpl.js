@@ -2,9 +2,10 @@
 // "Reunion Draw Intro Patch" batch file; replaces core's drawoutfit / drawmatch / drawcast (the patcher keeps those off).
 //  * Who: Cloud, Zack, young Sephiroth, Sephiroth (Original), Angeal, Glenn, Matt - every one switched on in the Mods
 //    menu (Draws) is in the pool, one picked at random per intro (none on: Cloud). They play Cloud's own intro moves.
-//  * Outfit: a random outfit of that character. Sword: the outfit's own ("drawpair", on unless false) or any of that
-//    character's swords ("drawmix", off unless true). Only one of the two is on at a time (the menu turns the other off);
-//    both off = the game's own intro (the giant still changes).
+//  * Outfit + Sword (3.0, as the Android/iOS "Outfit + Sword" row): "drawoutfitsel" = "pair" (a random outfit with its
+//    own sword), "mix" (a random outfit, any of that character's swords) or "off" (Default: the character's default
+//    outfit and sword; Cloud then gets the game's own intro). Without that key, the 2.x switches are read: "drawmix" true
+//    = mix, "drawpair" false = Default, else pair.
 //  * Murasame draws (the game's own costume check already says "wear the costume") are left alone when Cloud is picked;
 //    another swordsman replaces them too.
 //  * Face fix for the non-Cloud swordsmen: face bones keep the character's own rest offsets under Cloud's animation.
@@ -30,7 +31,7 @@
   // per character id: pairs [costume id, its weapon id], swords [every weapon id of the character] (from the master data)
   var DATA = __DRAWDATA__;
   var WHO = [["drawch_cloud", 1, "Cloud", true], ["drawch_zack", 20, "Zack", false], ["drawch_ysephiroth", 49, "young Sephiroth", false], ["drawch_sephiroth", 60, "Sephiroth", false], ["drawch_angeal", 56, "Angeal", false], ["drawch_glenn", 50, "Glenn", false], ["drawch_matt", 51, "Matt", false]];
-  var readAt = 0, cfg = { mode: "pair", who: [1], his: false }, hisSaid = false;
+  var readAt = 0, cfg = { mode: "pair", who: [1], his: false }, hisSaid = false, own = false, pickMode = "pair";
   function conf() {
     var t = Date.now(); if (t - readAt < 1000) return cfg; readAt = t;
     var j = {}; try { j = JSON.parse(File.readAllText(FF).replace(/^﻿/, "")); } catch (e) { return cfg; }
@@ -39,7 +40,11 @@
     var his = j.drawoutfit === true || j.drawcast === true;
     if (his && !hisSaid) { hisSaid = true; wlog("Reunion's own draw intro switch (drawoutfit/drawcast) is on - this mod stands down while it is"); }
     if (!his) hisSaid = false;
-    cfg = { mode: his ? null : j.drawmix === true ? "mix" : j.drawpair !== false ? "pair" : null, who: who.length ? who : [1], his: his, force: typeof j.drawforce === "string" ? j.drawforce : "" };
+    var sel = ["pair", "mix", "off"].indexOf(j.drawoutfitsel) >= 0 ? j.drawoutfitsel : j.drawmix === true ? "mix" : j.drawpair !== false ? "pair" : "off";
+    var md = sel === "off" ? "base" : sel;
+    // Default with only Cloud picked = the game's own intro, nothing loaded
+    if (md === "base" && (!who.length || (who.length === 1 && who[0] === 1)) && typeof j.drawforce !== "string") md = null;
+    cfg = { mode: his ? null : md, who: who.length ? who : [1], his: his, force: typeof j.drawforce === "string" ? j.drawforce : "" };
     return cfg;
   }
   var nameOfChar = function (id) { var w = WHO.filter(function (x) { return x[1] === id; })[0]; return w ? w[2] : "ch" + id; };
@@ -457,9 +462,12 @@
         Interceptor.attach(img.class("Command.OutGame.Gacha.GachaSceneBehaviour").method("OnBeginLoad").virtualAddress, { onEnter: function () {
           gen++; keep = []; prefab = null; wprefab = null; pend = null; eyes = []; hair = [];
           try { loadFoe(); } catch (e) { wlog("! giant: " + e); }
+          own = false;
           var c = conf(); if (!c.mode) return;
+          pickMode = c.mode;
           who = c.who[Math.floor(Math.random() * c.who.length)];
-          var d = DATA[who], pr = d.pairs[Math.floor(Math.random() * d.pairs.length)];
+          var d = DATA[who], pr = c.mode === "base" ? d.pairs[0] : d.pairs[Math.floor(Math.random() * d.pairs.length)];
+          if (c.mode === "base" && who === 1 && !c.force) { own = true; wlog("next intro: Cloud in his default outfit - the game's own"); return; }
           // testing: "drawforce": "<character>:<outfit>" (e.g. "49:49010") picks that character and outfit every time
           if (c.force) {
             var fm = /^(\d+):(\d+)$/.exec(c.force), fd = fm && DATA[+fm[1]], fp = fd && fd.pairs.filter(function (x) { return x[0] === +fm[2]; })[0];
@@ -493,7 +501,7 @@
         Interceptor.attach(Setup.virtualAddress, {
           onEnter: function (args) {
             this.go = false;
-            if (!conf().mode) return;
+            if (!conf().mode || own) return;
             if (!prefab || prefab.isNull() || !wprefab || wprefab.isNull()) { wlog("outfit/sword not loaded in time - this intro left as is"); return; }
             this.me = new I.Object(args[0]);
             this.orig = this.me.field("_characterObject").value;
@@ -530,7 +538,7 @@
               nt.method("set_localRotation").invoke(sword.method("get_localRotation").invoke());
               nt.method("set_localScale").invoke(sword.method("get_localScale").invoke());
               sword.method("get_gameObject").invoke().method("SetActive").invoke(false);
-              wlog(nameOfChar(who) + " in outfit " + outfit + " with sword " + weapon + (conf().mode === "mix" ? " (random)" : " (its own)"));
+              wlog(nameOfChar(who) + " in outfit " + outfit + " with sword " + weapon + (pickMode === "mix" ? " (random)" : pickMode === "base" ? " (default)" : " (its own)"));
             } catch (e) { wlog("! " + e); }
           }
         });

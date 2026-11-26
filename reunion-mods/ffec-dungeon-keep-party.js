@@ -17,6 +17,19 @@
 // original bytes when the hosts file points at Square. ffec-scorefeed's hooks stop firing (its state machine no
 // longer runs): the Crisis end sends the fight's battle_input itself. Logged to ffec-gadget.log as [dungeon-keep-party].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), ms = [], found = false;
+    I.domain.assemblies.forEach(function (a) {
+      var k = a.image.tryClass(path[0]);
+      for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+      if (!k) return; found = true;
+      ms = ms.concat(k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); }));
+    });
+    if (!found) throw new Error("no class " + cls);
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var LG = GD + "\\ffec-gadget.log";
   function slog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [dungeon-keep-party] " + s + "\n"); f.close(); } catch (e) {} }
@@ -32,8 +45,9 @@
   // mod shipped ("unable to find module 'GameAssembly.dll'", 0 installs). start() now runs once the game's code is up.
   function start() {
     try {
-      var base = Process.getModuleByName("GameAssembly.dll").base;
-      var SD = base.add(0xF317D0), CR = base.add(0xF2E930), ARG = base.add(0xF3386C);
+      var DG = "Command.Dungeon.DungeonType";
+      var SD = gameFn(I, DG + "ScoreDungeonBehaviour", "BattleEndAsync"), CR = gameFn(I, DG + "CrisisBehaviour", "BattleEndAsync");
+      var ARG = gameFn(I, DG + "CrisisBehaviour/<BattleEndAsync>d__12", "MoveNext").add(0x52C);
       var HEAD = [0x48, 0x89, 0x5c, 0x24, 0x08];
       var rel = CR.sub(SD.add(5)).toInt32();
       var JMP = [0xe9, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >>> 24) & 0xff];
@@ -65,5 +79,9 @@
   }
   var I = globalThis.Il2Cpp;
   if (I) I.perform(start);
-  else { var w = setInterval(function () { if (Process.findModuleByName("GameAssembly.dll")) { clearInterval(w); start(); } }, 250); }
+  else slog("NOT installed: no Il2Cpp bridge");
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xF317D0  Command.Dungeon.DungeonTypeScoreDungeonBehaviour.BattleEndAsync(CancellationToken, BattleResultType, Int64, StoryModeType, Int32, BattleScoreModel+BattleScore, BattleScoreType)
+//   0xF2E930  Command.Dungeon.DungeonTypeCrisisBehaviour.BattleEndAsync(CancellationToken, BattleResultType, Int64, StoryModeType, Int32, BattleScoreModel+BattleScore, BattleScoreType)
+//   0xF3386C  inside +0x52C of Command.Dungeon.DungeonTypeCrisisBehaviour.<BattleEndAsync>d__12.MoveNext()

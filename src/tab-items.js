@@ -2,7 +2,7 @@
     // Reunion's launcher starts the game right after rewriting ffec-mods.txt; if the list was read before the patch put
     // our mods back in it, each is loaded from here (each mod itself makes sure it runs only once)
     [["__ffecDrawIntroPlus", "ffec-draw-intro-plus.js", "Draw Intro Plus"], ["__ffecPartyShare", "ffec-party-share.js", "Party Copy / Paste"],
-     ["__ffecHomeMusic", "ffec-home-music.js", "Home Music"],
+     ["__ffecHomeMusic", "ffec-home-music.js", "Home Music"], ["__ffecStampSheet", "ffec-stamp-sheet.js", "Stamp Sheet Skip"],
      ["__nyxCoopHost", "ffec-coop-host-fix.js", "Co-op Host Fix"]].forEach(function (m) {
       try {
         if (!globalThis[m[0]]) {
@@ -11,38 +11,63 @@
         }
       } catch (e) { mlog(m[2] + ": could not load - " + e); }
     });
-    // Reunion's own draw intro rows (drawoutfit / drawmatch / drawcast) are swapped for the Draw Intro Plus rows, in the same place
+    // 3.0: Battle Speed steppers as on Android/iOS - Limit Break speed x1.5..x6 in halves (x2 when unset, core's default),
+    // Battle turbo x1.00..x3.00 in quarters. A saved value off those steps shows as the nearest step.
+    var fj = readFeat();
+    var near = function (v, a, b, d, dflt) { v = Number(v); if (!(v >= a && v <= b)) return dflt; return Math.round(Math.round((v - a) / d) * d * 100 + a * 100) / 100; };
+    ITEMS.forEach(function (it) {
+      if (it.key === "speed") { it.label = "Limit Break speed"; it.choice = steps(1.5, 6, 0.5); it.init = near(fj.speed, 1.5, 6, 0.5, 2); it.fmt = function (v) { return "x" + v.toFixed(1); }; it.desc = "How fast a skipped Limit Break plays."; delete it.radio; }
+      if (it.key === "turbo") { it.label = "Battle turbo"; it.choice = steps(1, 3, 0.25); it.init = near(fj.turbo, 1, 3, 0.25, 1); it.fmt = function (v) { return "x" + v.toFixed(2); }; it.desc = "Speeds up solo fights, from the next fight."; delete it.radio; }
+    });
+    // 3.0: laid out as the Android/iOS Draws menu - Reunion's Draws rows, then Outfit + Sword, the swordsmen, the stamp
+    // sheet. Reunion's own draw intro rows (drawoutfit / drawmatch / drawcast) are taken out (Draw Intro Plus does them).
+    // Outfit + Sword is one 3-way row (the phones' pips); before 3.0 it was the drawpair / drawmix switches, read for its start value.
+    var OSEL = ["pair", "mix", "off"];
     var OURS = [
-      { key: "drawpair", title: "Draw Intro Outfit", label: "Matching outfit + sword", clears: "drawmix",
-        desc: "Draw intros show the swordsman in a random outfit holding that outfit's own sword. Only one of these two can be on." },
-      { key: "drawmix", title: "Draw Intro Outfit", sub: true, label: "Random outfit + sword", def: false, clears: "drawpair",
-        desc: "A random outfit and a random sword, picked separately. Only one of these two can be on." },
+      { key: "drawoutfitsel", title: "Draw Intro Outfit", label: "Outfit + Sword", choice: OSEL, radio: true,
+        init: OSEL.indexOf(fj.drawoutfitsel) >= 0 ? fj.drawoutfitsel : fj.drawmix === true ? "mix" : fj.drawpair === false ? "off" : "pair",
+        fmt: function (v) { return v === "mix" ? "Random" : v === "off" ? "Default" : "Matched"; },
+        desc: "Outfit and sword combo" },
       { key: "drawch_cloud", title: "Draw Intro Swordsman", label: "Cloud",
-        desc: "Who fights in the draw intro: one of the characters switched on here, picked at random each time (all off: Cloud), in one of their outfits with the sword set above." },
+        desc: "Include Cloud. All off: the normal intro; only one on: just that character." },
       { key: "drawch_zack", title: "Draw Intro Swordsman", sub: true, label: "Zack", def: false,
-        desc: "Zack in one of his outfits." },
+        desc: "Include Zack." },
       { key: "drawch_ysephiroth", title: "Draw Intro Swordsman", sub: true, label: "Young Sephiroth", def: false,
-        desc: "Sephiroth (Shinra's Hero) in one of his outfits." },
+        desc: "Include Young Sephiroth." },
       { key: "drawch_sephiroth", title: "Draw Intro Swordsman", sub: true, label: "Sephiroth", def: false,
-        desc: "Sephiroth (Original) in one of his outfits." },
+        desc: "Include Sephiroth." },
       { key: "drawch_angeal", title: "Draw Intro Swordsman", sub: true, label: "Angeal", def: false,
-        desc: "Angeal in one of his outfits." },
+        desc: "Include Angeal." },
       { key: "drawch_glenn", title: "Draw Intro Swordsman", sub: true, label: "Glenn", def: false,
-        desc: "Glenn in one of his outfits, with his axe." },
+        desc: "Include Glenn." },
       { key: "drawch_matt", title: "Draw Intro Swordsman", sub: true, label: "Matt", def: false,
-        desc: "Matt in one of his outfits." }
+        desc: "Include Matt." }
     ];
-    var HIS = { drawoutfit: 1, drawmatch: 1, drawcast: 1 }, MINE = { drawhairfix: 1, drawcoatfix: 1 }, at = -1, kept = [];
+    var HIS = { drawoutfit: 1, drawmatch: 1, drawcast: 1 }, MINE = { drawhairfix: 1, drawcoatfix: 1, drawpair: 1, drawmix: 1 }, his = -1, kept = [];
     OURS.forEach(function (it) { MINE[it.key] = 1; });
-    ITEMS.forEach(function (it) { if (HIS[it.key]) { if (at < 0) at = kept.length; } else if (!MINE[it.key]) kept.push(it); });
-    if (at < 0) { at = kept.length; for (var i = 0; i < kept.length; i++) if (kept[i].title === "Draws") { at = i; break; } }
+    ITEMS.forEach(function (it) { if (HIS[it.key]) { if (his < 0) his = kept.length; } else if (!MINE[it.key]) kept.push(it); });
+    // after Reunion's last "Draws" row (else where its draw intro rows were, else at the end)
+    var at = -1; for (var i = 0; i < kept.length; i++) if (kept[i].title === "Draws") at = i + 1;
+    if (at < 0) at = his >= 0 ? his : kept.length;
     ITEMS = kept.slice(0, at).concat(OURS, kept.slice(at));
-    // Nyx's menu mods (11-18), on the Menus button (see the groups block)
+    // Stamp Sheet: Reunion's "Faster stamp sheet" (stampfast, 3x) gives way to the phones' "Skip to the final stamp"
+    // (ffec-stamp-sheet.js; the patcher keeps stampfast off). Added at the end of the Draws rows if Reunion's row is gone.
+    var SS = { key: "stampsheetskip", title: "Stamp Sheet", sub: true, label: "Skip to the final stamp",
+      desc: "Click while the stamp sheet after a draw plays and it races to the last stamp." };
+    ITEMS = ITEMS.filter(function (it) { return it.key !== "stampsheetskip"; });
+    var sf = -1; ITEMS.forEach(function (it, i) { if (it.key === "stampfast") sf = i; });
+    if (sf >= 0) { SS.sub = !!ITEMS[sf].sub; ITEMS[sf] = SS; }
+    else { var ls = -1; ITEMS.forEach(function (it, i) { if (it.title === "Stamp Sheet") ls = i; }); if (ls >= 0) ITEMS.splice(ls + 1, 0, SS); else { SS.sub = false; at += OURS.length; ITEMS.splice(at, 0, SS); } }
+    // Nyx's menu mods (11-18), on the Menus button: 3.0, rows under Menu Behaviour as on Android/iOS (after its last
+    // row); their own sections at the end if Reunion has no Menu Behaviour rows (see the groups block)
     var MENU_MODS = [
-      { key: "partyshare", title: "Party Copy / Paste", label: "Team codes",
+      { key: "partyshare", title: "Menu Behaviour", sub: true, label: "Party Copy/Paste Team Codes",
         desc: "Copy also gets the team's Reunion code (on the clipboard). Paste opens Paste/Import: Paste puts this PC's copied team in the slot, Import brings in a team by its code." },
-      { key: "homemusic", title: "Home Music", label: "Music box on Home",
+      { key: "homemusic", title: "Menu Behaviour", sub: true, label: "Music Box on Home",
         desc: "A drop-up box in the bottom-right corner of Home: pick the song for Home and the menus that share it (or silence)." }
     ];
-    ITEMS = ITEMS.filter(function (it) { return it.key !== "partyshare" && it.key !== "homemusic"; }).concat(MENU_MODS);
+    ITEMS = ITEMS.filter(function (it) { return it.key !== "partyshare" && it.key !== "homemusic"; });
+    var mb = -1; ITEMS.forEach(function (it, i) { if (it.title === "Menu Behaviour") mb = i; });
+    if (mb >= 0) ITEMS.splice.apply(ITEMS, [mb + 1, 0].concat(MENU_MODS));
+    else { MENU_MODS[0].title = "Party Copy / Paste"; MENU_MODS[1].title = "Home Music"; MENU_MODS.forEach(function (it) { it.sub = false; }); ITEMS = ITEMS.concat(MENU_MODS); }
   })();

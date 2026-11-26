@@ -7,6 +7,16 @@
 // checkbox): on only with "gfxboost": true (launcher Graphics > "Sharper 3D graphics"); switched off -> Square's values
 // back on the next quality change / battle. Logged as [sharp-3d].
 (function () {
+  // game methods by name, not per-build addresses: cls is "Namespace.Class" or "Namespace.Class/Nested"; types only for overloads
+  function gameFn(I, cls, name, types) {
+    var path = cls.split("/"), k = null;
+    I.domain.assemblies.some(function (a) { k = a.image.tryClass(path[0]); return !!k; });
+    for (var i = 1; k && i < path.length; i++) { var nn = path[i]; k = k.nestedClasses.filter(function (c) { return c.name === nn; })[0] || null; }
+    if (!k) throw new Error("no class " + cls);
+    var ms = k.methods.filter(function (m) { return m.name === name && (!types || m.parameters.map(function (p) { return p.type.name; }).join(",") === types.join(",")); });
+    if (ms.length !== 1) throw new Error(cls + "." + name + ": " + ms.length + " matches");
+    return ms[0].virtualAddress;
+  }
   var GD = (function () { try { var p = Process.mainModule.path; return p.substring(0, p.lastIndexOf("\\")); } catch (e) { return "."; } })();
   var FF = GD + "\\ffec-features.json", LG = GD + "\\ffec-gadget.log";
   function blog(s) { try { var f = new File(LG, "a"); f.write(new Date().toISOString().substr(11, 12) + " [sharp-3d] " + s + "\n"); f.close(); } catch (e) {} }
@@ -21,7 +31,6 @@
     if (!I) { blog("NOT installed: no Il2Cpp bridge"); return; }
     I.perform(function () {
       try {
-        var m = Process.getModuleByName("GameAssembly.dll");
         var core = I.domain.assembly("UnityEngine.CoreModule").image;
         var urp = I.domain.assembly("Unity.RenderPipelines.Universal.Runtime").image;
         var GS = core.class("UnityEngine.Rendering.GraphicsSettings"), CAM = core.class("UnityEngine.Camera");
@@ -52,14 +61,17 @@
           }
           if (logs++ < 12) blog(why + " (" + (want ? "on, x" + scale : "off") + "): " + out.join(", "));
         }
-        function hook(rva, why) {
-          Interceptor.attach(m.base.add(rva), { onLeave: function () { try { apply(why); } catch (e) { if (fails++ < 8) blog(why + " failed: " + e); } } });
+        function hook(addr, why) {
+          Interceptor.attach(addr, { onLeave: function () { try { apply(why); } catch (e) { if (fails++ < 8) blog(why + " failed: " + e); } } });
         }
-        hook(0xE43620, "quality level set");
-        hook(0x1382010, "battle start");
+        hook(gameFn(I, "Command.QualitySettingsManager", "SetQualityLevel", ["Command.QualitySettingsManager.Level"]), "quality level set");
+        hook(gameFn(I, "Command.Battle.CharacterStatusPresenter", "Setup"), "battle start");
         blog("ready");
       } catch (e) { blog("NOT installed: " + e); }
     });
   }
   install();
 })();
+// ---- the 4.0.0 PC addresses this mod used to hard-code; it now finds them by name at startup. Reference only.
+//   0xE43620  Command.QualitySettingsManager.SetQualityLevel(QualitySettingsManager+Level)
+//   0x1382010  Command.Battle.CharacterStatusPresenter.Setup(ICharacter, RectTransform)
