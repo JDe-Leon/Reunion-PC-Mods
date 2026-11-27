@@ -4,6 +4,7 @@ param([string]$Mode = '')
 #  - Draw Intro Plus (ffec-draw-intro-plus.js), in place of Reunion's own drawoutfit / drawmatch / drawcast (Draws)
 #  - Party Copy / Paste with Reunion team codes (ffec-party-share.js) and the Home music box (ffec-home-music.js) (Menus)
 #  - Skip to the final stamp (ffec-stamp-sheet.js, 3.0), in place of Reunion's stampfast (Draws)
+#  - Character swap speed (ffec-swap-speed.js, 3.1), Battle > Battle Speed
 #  - each mod file is added to the game folder's ffec-mods\ and to ffec-mods.txt (the list Reunion's core loads)
 #  - ffec-mods-tab.js (Reunion's Mods menu) gets their rows
 #  - ffec-features.json: Reunion's drawoutfit / drawmatch / drawcast are kept off (both mods on the same intro fight), and
@@ -25,7 +26,8 @@ $Mods = @(
     @{ name = 'ffec-party-share.js'; js = (B64 '__JS_PARTYSHARE__') },
     @{ name = 'ffec-home-music.js'; js = (B64 '__JS_HOMEMUSIC__') },
     @{ name = 'ffec-coop-host-fix.js'; js = (B64 '__JS_COOPHOST__') },
-    @{ name = 'ffec-stamp-sheet.js'; js = (B64 '__JS_STAMPSHEET__') }
+    @{ name = 'ffec-stamp-sheet.js'; js = (B64 '__JS_STAMPSHEET__') },
+    @{ name = 'ffec-swap-speed.js'; js = (B64 '__JS_SWAPSPEED__') }
 )
 $ModNames = @($Mods | ForEach-Object { $_.name })
 # 2.1: small text edits of Reunion's own mod files in the game folder (each undone by Remove). find must be in Reunion's
@@ -38,6 +40,11 @@ $Edits = @(
     @{ file = 'ffec-co-op.js'; tag = 'coophost'; find = 'const BOSS_SOLO = true;'; repl = 'const BOSS_SOLO = (() => { try { return JSON.parse(File.readAllText(GAMEDIR + "\\ffec-features.json").replace(/^\uFEFF/, "")).coophostsolo === true; } catch { return false; } })(); /*nyx:coophost*/' },
     @{ file = 'ffec-co-op.js'; tag = 'coophost-state'; find = 'function alone() { const ms = roomMembers(); return !ms || ms.length <= 1; }'; repl = 'function alone() { const ms = roomMembers(); return !ms || ms.length <= 1; } globalThis.__nyxCoop = { hostFight: () => BOSS_LOCAL && !BOSS_SOLO && iAmBoss && !serverRun && inBossFight, members: roomMembers, proxy: () => lastProxy, bs: () => bsInst }; /*nyx:coophost-state*/' },
     @{ file = 'ffec-co-op.js'; tag = 'coophost-results'; find = 'const json = (score) => String(toBI.invoke(score, 0));'; repl = 'const json = (score) => globalThis.__nyxBattleInput ? globalThis.__nyxBattleInput(score) : String(toBI.invoke(score, 0)); /*nyx:coophost-results*/' },
+    # Mods menu steppers (3.1): the copied NumericStepper is set up with digitsCount 1, which caps its top value at 9 (10
+    # steps) - Character swap speed has 17, so 2 digits when a row has more than 10; and the description stops short of the
+    # stepper (as Reunion already does for the title underline), so its text doesn't run under it
+    @{ file = 'ffec-mods-tab.js'; tag = 'stepdigits'; find = 'NULLNONE, 1, 1, 0, stepperSetup.mi);'; repl = 'NULLNONE, 1, it.choice.length > 10 ? 2 : 1 /*nyx:stepdigits*/, 0, stepperSetup.mi);' },
+    @{ file = 'ffec-mods-tab.js'; tag = 'stepdesc'; find = 'if (ln && !it.radio) { var lr = rtOf(ln), om = lr.method("get_offsetMax").invoke(); om.field("x").value = om.field("x").value - (cap - swW); lr.method("set_offsetMax").invoke(om); }'; repl = 'if (ln && !it.radio) { var lr = rtOf(ln), om = lr.method("get_offsetMax").invoke(); om.field("x").value = om.field("x").value - (cap - swW); lr.method("set_offsetMax").invoke(om); } if (!it.radio) try { var kd = child(t, DESC); if (kd) { var kr = rtOf(kd), km = kr.method("get_offsetMax").invoke(); km.field("x").value = km.field("x").value - (cap - swW); kr.method("set_offsetMax").invoke(km); } } catch (e) { mlog("stepper desc " + it.key + ": " + e); } /*nyx:stepdesc*/' },
     @{ file = 'ffec-co-op.js'; tag = 'coophost-75'; find = 'const param = e.method("CreateSerializedParameter").invoke();'; repl = 'if (type === 75 && globalThis.__nyxCoop && globalThis.__nyxCoop.hostFight()) return; /*nyx:coophost-75*/ const param = e.method("CreateSerializedParameter").invoke();' }
 )
 $JsItems = B64 '__JS_ITEMS__'
@@ -311,6 +318,7 @@ Write-Host '  Nyx''s mods in FF7EC Reunion (PC), with their switches in Reunion'
 Write-Host '   - Draw Intro Plus (Draws): matching or random outfit + sword, the swordsman (Cloud, Zack, young'
 Write-Host '     Sephiroth, Sephiroth, Angeal, Glenn, Matt) and the giant variants, in place of Reunion''s draw intro rows'
 Write-Host '   - Draw Intro Plus Outfit + Sword: Matched, Random or Default (each swordsman''s default outfit and sword)'
+Write-Host '   - Character swap speed x1-x5 (Battle > Battle Speed): solo fights, the next character acts sooner'
 Write-Host '   - Skip to the final stamp (Draws): click while the stamp sheet plays, in place of Reunion''s Faster stamp sheet'
 Write-Host '   - Party Copy / Paste with Reunion team codes, and the Home music box (Menus > Menu Behaviour)'
 Write-Host '   - Fixes to Reunion''s own mods: the ATB gauge shows all bars (up to 14; Reunion stops at 10); co-op with this PC as host gives the guests their own characters and everyone''s damage'
